@@ -352,6 +352,15 @@ Campi principali:
   − / +). Proposta: 1 cesta a chi ha una fornitura (commessa acquisita) o un preventivo aperto (commessa aperta con offerta
   presentata, tipo 'off'), 1 bottiglia a chi ha solo accennato a lavori (trattativa senza offerta, incontri); il vecchio
   `regali.tipo` vale come proposta. Sezioni "Con cesta di alimenti" / "Solo bottiglie", totali da comprare, colonne in Excel.
+  **Giri di consegna** (scheda `giftTab` 'giri', blocco "Giri di consegna dei regali", 2026-11-27): `giroPlan` divide i regali non consegnati
+  e non gia' in un giro futuro (`giroPending`) in giri di al massimo `giriCfg.max` tappe (tappa = stesso punto, colleghi insieme)
+  nei giorni della settimana scelti da domani a `entro` (`giroDays`); settori per angolo attorno a casa (`homePoint`), ordine
+  con `travelMatrix` + `zoneOrder` (`giroRoute`, da casa a casa), orari con `sosta` (20 min, richiesta dell'utente). `regali.giriCfg`
+  {giorni, max, ora, sosta, entro} e `regali.giri` [{id, data, ora, tappe [{ids, lat, lng, a}], legs, approx}]. Per giro: data e
+  partenza modificabili, "Sposta…" una tappa in un altro giro o "Togli dal giro" (si ricalcolano i percorsi), "Ricalcola
+  l'ordine", "Apri il giro in Google Maps", "Elimina giro" (conferma inline); spunta consegnato = `consegnati`. Ogni giro e'
+  anche `sopralluoghi/giro_<anno>_<id>` personale con `giroRegali` (`giroSync`: agenda, notifiche, feed .ics "Regali - ");
+  `openSop` su quell'impegno apre la pagina dei giri. Le persone non consegnate di un giro passato tornano da pianificare.
 - **Cantieri segnalati** (Progetti -> "Cantieri segnalati (N)", `view='segnalati'`, blocco omonimo, 2026-10-29): lavori
   accennati dai clienti negli incontri, non ancora progetti, da non perdere. Collection `segnalazioni` (nei backup):
   {contactId (chi l'ha segnalato), il, titolo, via, citta, avvio e pronto 'YYYY-MM' (avvio del cantiere, progetto da

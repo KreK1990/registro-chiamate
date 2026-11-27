@@ -1080,9 +1080,11 @@ await test('fatturazione provvigioni: compenso, margine, sposta mese, emessa, Ex
   await page.fill('[data-fatt-db="p2"]', '18');
   await page.press('[data-fatt-db="p2"]', 'Tab');
   await page.waitForFunction(m => ((window.__fake.docs('fatture').find(d => d.id === m) || {}).db || {}).p2 === 0.18, ym);
+  // si aspetta che l'app abbia ricevuto l'aggiornamento (prima si ridisegnava a volte con i dati vecchi)
+  await page.waitForFunction(m => ((fatture.get(m) || {}).db || {}).p2 === 0.18, ym, { timeout: 5000 }).catch(() => {});
   await page.evaluate(() => { document.activeElement && document.activeElement.blur(); renderMain(); });
   txt = await page.evaluate(() => document.getElementById('main').innerText);
-  expect(/420,33/.test(txt) && /Totale fattura\s*8\.237,96/.test(txt), 'compenso con margine 18% o totale (4317,63 + 420,33 + 1000 + 2500):\n' + txt.slice(0, 1500));
+  expect(/420,33/.test(txt) && /Totale fattura\s*8\.237,96/.test(txt), 'compenso con margine 18% o totale (4317,63 + 420,33 + 1000 + 2500):\n' + txt.slice(0, 1500) + '\nfatture nell\'app: ' + await page.evaluate(() => [...fatture.keys()].join(',')));
   if (shotsDir) {
     await page.screenshot({ path: path.join(shotsDir, 'fatturazione-pc.png'), fullPage: true });
     const vs = page.viewportSize(); await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300);
@@ -1595,6 +1597,42 @@ await test('possibili doppioni: stesso indirizzo tra studio e persona, non tra c
   expect(g.some(x => x.ids === 'wd1,wd2' && /stesso indirizzo/.test(x.why)), 'studio e persona allo stesso indirizzo non proposti: ' + JSON.stringify(g));
   expect(!g.some(x => x.ids.includes('wd3') || x.ids.includes('wd4')), 'colleghi allo stesso indirizzo proposti come doppioni');
   await page.evaluate(() => Promise.all(['wd1', 'wd2', 'wd3', 'wd4'].map(id => db.collection('contacts').doc(id).delete())));
+});
+
+await test('regali: giri di consegna per settore, in agenda, consegnato, elimina giro', async () => {
+  const Y = '2098', pts = [[45.10, 7.60], [45.12, 7.62], [45.11, 7.58], [45.02, 7.75], [45.00, 7.78], [45.04, 7.72], [44.95, 7.60], [44.93, 7.55], [44.93, 7.55]];
+  await page.evaluate(([Y, pts]) => Promise.all([
+    ...pts.map((p, i) => { const via = i === 8 ? 'Via Giro 7' : 'Via Giro ' + i, citta = 'Torino';
+      return db.collection('contacts').doc('gr' + i).set({ nome: 'N' + i, cognome: 'Giro' + i, via, citta, geo: { lat: p[0], lng: p[1], a: via + ', ' + citta, v: GEO_V } }); }),
+    db.collection('regali').doc(Y).set({ anno: Y, esclusi: [], aggiunti: pts.map((p, i) => 'gr' + i), consegnati: {}, note: {}, criteri: { acq: false, tratt: false, inc: false },
+      giriCfg: { giorni: [1, 2, 3, 4, 5, 6], max: 4, ora: '09:00', sosta: 20, entro: Y + '-12-23' } }),
+  ]), [Y, pts]);
+  await page.waitForFunction(() => contacts.some(c => c.id === 'gr8') && regali.has('2098'));
+  await show_(page, 'regali', "giftYear='2098'; giftTab='giri'");
+  expect(/Giri di consegna/.test(await page.evaluate(() => document.getElementById('main').innerText)) && !!(await page.$('#giroPlanBtn')), 'scheda Giri di consegna assente');
+  await page.click('#giroPlanBtn');
+  await page.waitForFunction(() => ((regali.get('2098') || {}).giri || []).length >= 2 && !giroBusy, null, { timeout: 15000 });
+  const st = await page.evaluate(() => { const g = regali.get('2098').giri; return { n: g.length, sizes: g.map(x => x.tappe.length), people: g.flatMap(x => x.tappe.flatMap(s => s.ids)).sort(), days: g.map(x => x.data), shared: g.some(x => x.tappe.some(s => s.ids.length === 2)), legs: g.every(x => x.legs.length === x.tappe.length + 1), today: todayISO() }; });
+  expect(st.sizes.every(n => n <= 4) && st.sizes.reduce((a, b) => a + b, 0) === 8 && st.people.length === 9 && st.shared && st.legs, 'giri: ' + JSON.stringify(st));
+  expect(new Set(st.days).size === st.n && st.days.every(d => d > st.today), 'giorni dei giri: ' + st.days.join(','));
+  if (shotsDir) { await page.evaluate(() => renderMain()); await page.screenshot({ path: path.join(shotsDir, 'giri-pc.png'), fullPage: true }); const vs = page.viewportSize(); await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(300); await page.screenshot({ path: path.join(shotsDir, 'giri-telefono.png'), fullPage: true }); await page.setViewportSize(vs); }
+  const g0 = await page.evaluate(() => regali.get('2098').giri[0]);
+  await page.waitForFunction(id => window.__fake.docs('sopralluoghi').some(s => s.id === 'giro_2098_' + id && s.giroRegali === id && s.personale), g0.id);
+  // da agenda si apre il giro
+  await page.evaluate(id => { view = 'appt'; renderMain(); openSop('giro_2098_' + id); }, g0.id);
+  await settle(page);
+  expect(await page.evaluate(() => view === 'regali' && giftTab === 'giri'), 'l\'impegno del giro non apre la pagina dei giri');
+  // consegnato dal giro
+  const pid = g0.tappe[0].ids[0];
+  await page.check(`[data-giro="${g0.id}"] [data-gift-done="${pid}"]`);
+  await page.waitForFunction(pid => ((regali.get('2098') || {}).consegnati || {})[pid], pid);
+  // elimina giro
+  await page.evaluate(() => renderMain());
+  await page.click(`[data-giro="${g0.id}"] [data-giro-del]`);
+  await page.click(`[data-giro="${g0.id}"] [data-giro-del-yes]`);
+  await page.waitForFunction(id => !regali.get('2098').giri.some(g => g.id === id) && !window.__fake.docs('sopralluoghi').some(s => s.id === 'giro_2098_' + id), g0.id);
+  await page.evaluate(() => Promise.all([...Array(9).keys()].map(i => db.collection('contacts').doc('gr' + i).delete()).concat(window.__fake.docs('sopralluoghi').filter(s => s.giroRegali).map(s => db.collection('sopralluoghi').doc(s.id).delete()))));
+  await page.evaluate(() => { giftTab = 'lista'; giftYear = null; });
 });
 
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
