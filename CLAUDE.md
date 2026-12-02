@@ -361,6 +361,10 @@ Campi principali:
   l'ordine", "Apri il giro in Google Maps", "Elimina giro" (conferma inline); spunta consegnato = `consegnati`. Ogni giro e'
   anche `sopralluoghi/giro_<anno>_<id>` personale con `giroRegali` (`giroSync`: agenda, notifiche, feed .ics "Regali - ");
   `openSop` su quell'impegno apre la pagina dei giri. Le persone non consegnate di un giro passato tornano da pianificare.
+  **Esclusi dai giri** (2026-12-02): `regali.fuoriGiro` [contactId] fuori da `giroPending`; "Scegli chi consegnare con i giri" (spunte in
+  `giroPick`, "Salva e rifai i giri") e "escludi dai giri" sulla persona nel giro (`giroExclude`: la toglie dai giri futuri e ricalcola
+  il percorso). "Rifai tutti i giri" (conferma inline `giroRedo`) = `giroPlan(true)`: cancella i giri dopo oggi (e i loro impegni) e
+  li rifa' con tutti i non consegnati; restano quelli di oggi e passati.
 - **Cantieri segnalati** (Progetti -> "Cantieri segnalati (N)", `view='segnalati'`, blocco omonimo, 2026-10-29): lavori
   accennati dai clienti negli incontri, non ancora progetti, da non perdere. Collection `segnalazioni` (nei backup):
   {contactId (chi l'ha segnalato), il, titolo, via, citta, avvio e pronto 'YYYY-MM' (avvio del cantiere, progetto da

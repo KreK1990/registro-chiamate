@@ -196,6 +196,9 @@ mark.hl{background:#fff176;color:#1a1a1a;border-radius:2px;padding:0 1px;}
 .giro-person.done .name-link{text-decoration:line-through;color:var(--muted);}
 .giro-move{width:auto;max-width:180px;}
 .giro-focus{outline:2px solid var(--accent);}
+.giro-pick-list{max-height:420px;overflow:auto;border:1px solid var(--border);padding:4px 8px;}
+.giro-pick-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--border);margin:0;font-weight:400;cursor:pointer;}
+.giro-pick-row input{width:auto;margin:0;}
 .giro-past h3{color:var(--muted);}
 @media (max-width:720px){ .giro-stops li{grid-template-columns:48px minmax(0,1fr);} .giro-move{grid-column:2;justify-self:start;} }
 .gift-row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:6px 12px;align-items:start;padding:8px 0;border-top:1px solid var(--border);font-size:13.5px;}
@@ -6666,11 +6669,35 @@ function bindGift(main){
 // passato tornano da pianificare.
 // ---------------------------------------------------------------------------
 let giftTab = 'lista', giroBusy = '', giroMsg = '', giroFocus = null, giroDel = null;
+// Esclusi dai giri (richiesta 2026-12-02: regali consegnati in altro modo, es. a un incontro): `regali.fuoriGiro` [contactId].
+// "Scegli chi consegnare con i giri" apre l'elenco con le spunte (`giroPick` = Set degli esclusi mentre si sceglie, cosi' un
+// ridisegno non perde le scelte); "Salva e rifai i giri" salva e rifa' da capo i giri dei prossimi giorni (`giroPlan(true)`:
+// restano quelli di oggi e passati). Nei giri, "escludi" su una persona la toglie subito (`giroExclude`, percorso ricalcolato).
+let giroPick = null, giroRedo = false;
 const GIRO_GIORNI = [[1, 'Lun'], [2, 'Mar'], [3, 'Mer'], [4, 'Gio'], [5, 'Ven'], [6, 'Sab']];
 function giroCfg(){ return { giorni: [2, 4], max: 7, ora: '09:00', sosta: 20, entro: (giftYear || todayISO().slice(0,4))+'-12-23', ...(giftDoc().giriCfg || {}) }; }
 function giroList(){ return (giftDoc().giri || []).slice().sort((a,b)=>(a.data+a.ora).localeCompare(b.data+b.ora)); }
-function giroPlanned(){ const t = todayISO(), m = new Map(); giroList().filter(g=>g.data >= t).forEach(g=>g.tappe.forEach(s=>s.ids.forEach(id=>m.set(id, g.id)))); return m; }
-function giroPending(){ const cons = giftDoc().consegnati || {}, pl = giroPlanned(); return giftList().inList.filter(x=>!cons[x.c.id] && !pl.has(x.c.id)); }
+function giroOut(){ return new Set(giftDoc().fuoriGiro || []); }
+function giroPlanned(list){ const t = todayISO(), m = new Map(); (list || giroList()).filter(g=>g.data >= t).forEach(g=>g.tappe.forEach(s=>s.ids.forEach(id=>m.set(id, g.id)))); return m; }
+function giroPending(list){ const cons = giftDoc().consegnati || {}, pl = giroPlanned(list), out = giroOut(); return giftList().inList.filter(x=>!cons[x.c.id] && !pl.has(x.c.id) && !out.has(x.c.id)); }
+async function giroWaitOut(out){
+  const key = s=>[...s].sort().join(',');
+  for(let w = 0; w < 30 && key(giroOut())!==key(out); w++) await new Promise(r=>setTimeout(r, 100));
+}
+async function giroExclude(id){
+  const out = giroOut(); out.add(id);
+  const t = todayISO(), list = giroList(), changed = [];
+  for(const g of list.filter(g=>g.data >= t)){
+    if(!g.tappe.some(s=>s.ids.includes(id))) continue;
+    const n0 = g.tappe.length;
+    g.tappe = g.tappe.map(s=>({ ...s, ids: s.ids.filter(x=>x!==id) })).filter(s=>s.ids.length);
+    if(g.tappe.length && g.tappe.length!==n0){ const home = await homePoint(); if(home) Object.assign(g, await giroRoute(home, g.tappe)); }
+    changed.push(g);
+  }
+  await giftSave({ fuoriGiro: [...out], giri: list.filter(g=>g.tappe.length) });
+  for(const g of changed) await giroSync(g);
+  await giroWaitOut(out);
+}
 function giroDays(cfg, skip){
   const out = [], used = new Set(skip || giroList().map(g=>g.data));
   for(let d = addDaysISO(todayISO(), 1); d <= cfg.entro && out.length < 60; d = addDaysISO(d, 1)){
@@ -6707,11 +6734,16 @@ async function giroSaveAll(list, changed){
   for(const g of changed) await giroSync(g);
 }
 function giroRefresh(){ if(view==='regali' && giftTab==='giri') renderMain(); }
-async function giroPlan(){
+async function giroPlan(replace){
   if(giroBusy || !db) return;
-  const cfg = giroCfg(), todo = giroPending();
+  // replace: si rifanno da capo i giri dei prossimi giorni (restano quelli di oggi e passati)
+  const t0 = todayISO(), all = giroList(), base = replace ? all.filter(g=>g.data <= t0) : all, dropped = replace ? all.filter(g=>g.data > t0) : [];
+  const cfg = giroCfg(), todo = giroPending(base);
   giroMsg = '';
-  if(!todo.length){ giroMsg = 'Non c\'è nessun regalo da pianificare.'; return giroRefresh(); }
+  if(!todo.length){
+    if(dropped.length){ try{ await giroSaveAll(base.filter(g=>g.tappe.length), dropped.map(g=>({ ...g, tappe: [] }))); }catch(e){ giroMsg = 'Non salvato: '+(e.message || e); } }
+    giroMsg = giroMsg || 'Non c\'è nessun regalo da pianificare.'; return giroRefresh();
+  }
   if(!cfg.giorni.length){ giroMsg = 'Scegli almeno un giorno della settimana.'; return giroRefresh(); }
   giroBusy = 'Cerco la partenza…'; giroRefresh();
   try{
@@ -6727,7 +6759,7 @@ async function giroPlan(){
       s.ids.push(c.id); stops.set(k, s);
     }
     let list = [...stops.values()];
-    const days = giroDays(cfg), max = Math.max(1, +cfg.max || 7), k = Math.ceil(list.length / max);
+    const days = giroDays(cfg, base.map(g=>g.data)), max = Math.max(1, +cfg.max || 7), k = Math.ceil(list.length / max);
     // settori attorno a casa: ordinati per angolo, partendo dopo il buco piu' largo
     const cos = Math.cos(home.lat*Math.PI/180);
     list.forEach(s=>{ s.ang = Math.atan2(s.lat - home.lat, (s.lng - home.lng)*cos); });
@@ -6742,7 +6774,7 @@ async function giroPlan(){
       const r = await giroRoute(home, chunk);
       made.push({ id: 'g'+Date.now().toString(36)+i, data: days[i], ora: cfg.ora, ...r });
     }
-    await giroSaveAll([...giroList().filter(g=>g.tappe.length), ...made], made);
+    await giroSaveAll([...base.filter(g=>g.tappe.length), ...made], [...dropped.map(g=>({ ...g, tappe: [] })), ...made]);
     const left = list.length - made.reduce((s, g)=>s + g.tappe.length, 0);
     giroMsg = [made.length ? `Preparati ${made.length} ${made.length===1 ? 'giro' : 'giri'}: controllali qui sotto.` : '',
       left ? `${left} tappe restano fuori: fino al ${fmtDate(cfg.entro)} non ci sono abbastanza giorni. Aggiungi un giorno della settimana o più tappe per giro e premi di nuovo "Organizza i giri".` : '',
@@ -6774,7 +6806,7 @@ function giroCardHtml(g, x){
       <div class="giro-who">
         <a href="${mapsUrl({ via: s.a, geo: { lat: s.lat, lng: s.lng, manual: true, a: s.a } })}" target="_blank" rel="noopener" class="addr-link">${esc(s.a || 'posizione sulla mappa')} · Vedi su Maps</a>
         ${s.ids.map(id=>{ const r = byQ[id], c = (r && r.c) || contacts.find(y=>y.id===id); if(!c) return '';
-          return `<div class="giro-person ${cons[id] ? 'done' : ''}"><label><input type="checkbox" data-gift-done="${id}" ${cons[id] ? 'checked' : ''}> <span class="name-link" data-contact-open="${id}">${esc(fullName(c))}</span></label>${c.azienda ? ` <span class="fc-note">${esc(c.azienda)}</span>` : ''}${r ? ` <span class="fc-note">· ${[r.qta.cesta ? r.qta.cesta+(r.qta.cesta===1 ? ' cesta' : ' ceste') : '', r.qta.vino ? r.qta.vino+(r.qta.vino===1 ? ' bottiglia' : ' bottiglie') : ''].filter(Boolean).join(' + ')}</span>` : ''}${cons[id] ? ` <span class="fc-note">consegnato il ${fmtDate(cons[id])}</span>` : ''}<div>${phoneLinks(c, 'font-size:12.5px;')}</div></div>`; }).join('')}
+          return `<div class="giro-person ${cons[id] ? 'done' : ''}"><label><input type="checkbox" data-gift-done="${id}" ${cons[id] ? 'checked' : ''}> <span class="name-link" data-contact-open="${id}">${esc(fullName(c))}</span></label>${c.azienda ? ` <span class="fc-note">${esc(c.azienda)}</span>` : ''}${r ? ` <span class="fc-note">· ${[r.qta.cesta ? r.qta.cesta+(r.qta.cesta===1 ? ' cesta' : ' ceste') : '', r.qta.vino ? r.qta.vino+(r.qta.vino===1 ? ' bottiglia' : ' bottiglie') : ''].filter(Boolean).join(' + ')}</span>` : ''}${cons[id] ? ` <span class="fc-note">consegnato il ${fmtDate(cons[id])}</span>` : ` <button type="button" class="net-focus-btn" data-giro-out="${id}" title="Il regalo lo consegni in un altro modo">escludi dai giri</button>`}<div>${phoneLinks(c, 'font-size:12.5px;')}</div></div>`; }).join('')}
       </div>
       <select class="giro-move" data-giro-move="${i}" aria-label="Sposta la tappa"><option value="">Sposta…</option>${others.map(o=>`<option value="${o.id}">nel giro di ${esc(giroDayLabel(o.data))}</option>`).join('')}<option value="-">Togli dal giro</option></select>
     </li>`).join('')}</ol>
@@ -6788,7 +6820,7 @@ function giroCardHtml(g, x){
 function giroView(){
   const cfg = giroCfg(), { inList } = giftList(), cons = giftDoc().consegnati || {}, list = giroList(), t = todayISO();
   const byQ = Object.fromEntries(inList.map(x=>[x.c.id, x])), pending = giroPending(), todoAll = inList.filter(x=>!cons[x.c.id]);
-  const days = giroDays(cfg), future = list.filter(g=>g.data >= t), past = list.filter(g=>g.data < t);
+  const days = giroDays(cfg), future = list.filter(g=>g.data >= t), past = list.filter(g=>g.data < t), later = list.filter(g=>g.data > t), outN = todoAll.filter(x=>giroOut().has(x.c.id)).length;
   const pendStops = new Set(pending.map(x=>geoKey(giftAddr(x.c)) || x.c.id)).size, need = Math.ceil(pendStops / Math.max(1, +cfg.max || 7));
   return `<div class="giro-cfg card">
       <h3>Come organizzare i giri</h3>
@@ -6802,19 +6834,43 @@ function giroView(){
       <div class="fc-note" style="margin-top:8px;">Da consegnare <strong>${todoAll.length}</strong> persone: ${todoAll.length - pending.length} già nei giri in programma, <strong>${pending.length}</strong> da pianificare${pending.length ? ` (circa ${pendStops} indirizzi, ${need} ${need===1 ? 'giro' : 'giri'})` : ''}. Giorni liberi fino al ${fmtDate(cfg.entro)}: ${days.length}${need > days.length ? ' <span style="color:var(--danger);">: non bastano, aggiungi un giorno o più tappe per giro</span>' : ''}. Partenza e rientro da ${esc(viaggi().casa)} (Impostazioni → Spostamenti).</div>
       <div class="todo-actions" style="margin-top:8px;align-items:center;">
         <button class="btn" id="giroPlanBtn" ${giroBusy || !pending.length ? 'disabled' : ''}>Organizza i giri</button>
+        ${giroRedo ? `<span style="font-size:13px;font-weight:600;">Rifare da capo i giri dei prossimi giorni? Quelli di oggi e quelli fatti restano.</span><button class="btn small" data-giro-redo-yes ${giroBusy ? 'disabled' : ''}>Sì, rifai</button><button class="btn secondary small" data-giro-redo-no>Annulla</button>`
+          : `<button class="btn secondary" data-giro-redo ${giroBusy || !(later.length || pending.length) ? 'disabled' : ''}>Rifai tutti i giri</button>`}
+        ${giroPick ? '' : `<button class="btn secondary" data-giro-pick>Scegli chi consegnare con i giri${outN ? ` (${outN} esclusi)` : ''}</button>`}
         ${giroBusy ? `<span class="fc-note" id="giroBusy">${esc(giroBusy)}</span>` : ''}
       </div>
+      ${giroPick ? `<div class="giro-pick">
+        <div class="fc-note" style="margin:8px 0 4px;">Togli la spunta a chi non vuoi nei giri (per esempio se gli consegni il regalo a un incontro), poi "Salva e rifai i giri": gli itinerari dei prossimi giorni si ricalcolano senza di loro.</div>
+        <div class="todo-actions" style="margin-bottom:4px;"><button class="btn secondary small" data-giro-pick-all="1">Tutti</button><button class="btn secondary small" data-giro-pick-all="0">Nessuno</button></div>
+        <div class="giro-pick-list">${todoAll.slice().sort((a,b)=>fullName(a.c).localeCompare(fullName(b.c))).map(x=>`<label class="giro-pick-row"><input type="checkbox" data-giro-in="${x.c.id}" ${giroPick.has(x.c.id) ? '' : 'checked'}> <span><strong>${esc(fullName(x.c))}</strong>${x.c.azienda ? ` <span class="fc-note">${esc(x.c.azienda)}</span>` : ''}<span class="fc-note"> · ${esc(x.c.citta || giftAddr(x.c) || 'senza indirizzo')}</span></span></label>`).join('')}</div>
+        <div class="todo-actions" style="margin-top:8px;"><button class="btn small" data-giro-pick-save ${giroBusy ? 'disabled' : ''}>Salva e rifai i giri</button><button class="btn secondary small" data-giro-pick-cancel>Annulla</button><span class="fc-note">${todoAll.length - giroPick.size} nei giri · ${giroPick.size} esclusi</span></div>
+      </div>` : ''}
       ${giroMsg ? `<div class="fc-note" style="margin-top:6px;color:var(--text);">${esc(giroMsg)}</div>` : ''}
     </div>
     ${future.length ? future.map(g=>giroCardHtml(g, { byQ })).join('') : '<div class="empty">Nessun giro in programma: imposta i giorni e premi "Organizza i giri".</div>'}
     ${past.length ? `<details class="card"><summary><strong>Giri fatti (${past.length})</strong></summary>${past.map(g=>giroCardHtml(g, { byQ })).join('')}</details>` : ''}`;
 }
 document.addEventListener('click', async e=>{
-  const t = e.target.closest && e.target.closest('[data-gift-tab],#giroPlanBtn,[data-giro-reroute],[data-giro-del],[data-giro-del-yes],[data-giro-del-no]');
+  const t = e.target.closest && e.target.closest('[data-gift-tab],#giroPlanBtn,[data-giro-reroute],[data-giro-del],[data-giro-del-yes],[data-giro-del-no],[data-giro-redo],[data-giro-redo-yes],[data-giro-redo-no],[data-giro-pick],[data-giro-pick-all],[data-giro-pick-save],[data-giro-pick-cancel],[data-giro-out]');
   if(!t || view!=='regali') return;
   const fail = err=>alert('Non salvato: '+(err.message || err.code || err));
-  if(t.dataset.giftTab){ giftTab = t.dataset.giftTab; giroMsg = ''; renderMain(); return; }
+  if(t.dataset.giftTab){ giftTab = t.dataset.giftTab; giroMsg = ''; giroPick = null; giroRedo = false; renderMain(); return; }
   if(t.id==='giroPlanBtn') return giroPlan();
+  if(t.matches('[data-giro-redo]')){ giroRedo = true; renderMain(); return; }
+  if(t.matches('[data-giro-redo-no]')){ giroRedo = false; renderMain(); return; }
+  if(t.matches('[data-giro-redo-yes]')){ giroRedo = false; return giroPlan(true); }
+  if(t.matches('[data-giro-pick]')){ giroPick = giroOut(); renderMain(); return; }
+  if(t.matches('[data-giro-pick-cancel]')){ giroPick = null; renderMain(); return; }
+  if(t.matches('[data-giro-pick-all]')){
+    document.querySelectorAll('[data-giro-in]').forEach(b=>{ if(t.dataset.giroPickAll==='1') giroPick.delete(b.dataset.giroIn); else giroPick.add(b.dataset.giroIn); });
+    renderMain(); return;
+  }
+  if(t.matches('[data-giro-pick-save]')){
+    const out = giroPick; giroPick = null; t.disabled = true;
+    try{ await giftSave({ fuoriGiro: [...out] }); await giroWaitOut(out); }catch(err){ return fail(err); }
+    return giroPlan(true);
+  }
+  if(t.matches('[data-giro-out]')){ t.disabled = true; try{ await giroExclude(t.dataset.giroOut); }catch(err){ fail(err); } renderMain(); return; }
   const id = t.closest('[data-giro]') && t.closest('[data-giro]').dataset.giro;
   if(t.matches('[data-giro-del]')){ giroDel = id; renderMain(); return; }
   if(t.matches('[data-giro-del-no]')){ giroDel = null; renderMain(); return; }
@@ -6829,6 +6885,7 @@ document.addEventListener('change', async e=>{
   const el = e.target;
   if(view!=='regali' || !el.closest || !el.closest('.giro-cfg, [data-giro]')) return;
   const fail = err=>alert('Non salvato: '+(err.message || err.code || err));
+  if(el.dataset.giroIn && giroPick){ if(el.checked) giroPick.delete(el.dataset.giroIn); else giroPick.add(el.dataset.giroIn); return; }
   if(el.dataset.giroDay){
     const d = +el.dataset.giroDay, cur = giroCfg().giorni.filter(x=>x!==d);
     return giftSave({ giriCfg: { ...giroCfg(), giorni: el.checked ? [...cur, d].sort() : cur } }).catch(fail);

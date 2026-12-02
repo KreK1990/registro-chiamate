@@ -1583,6 +1583,7 @@ await test('unisci con...: dalla scheda, contatto suggerito, tiene quello con pi
   expect(st.c.telefono === '011 9781365' && st.c.email === 'archapicella@studioapicella.eu' && st.c.followUp === daysAgo(-1) + 'T18:00' && /ricerca web/.test(st.c.tag || ''), 'dati non portati: ' + JSON.stringify(st.c));
   expect(st.c.nome === 'Antonio' && st.c.cognome === 'Apicella', 'il nome del contatto tenuto e\' cambiato');
   expect(st.pros === 'ap1', 'lo studio della ricerca web non punta al contatto tenuto: ' + st.pros);
+  await page.evaluate(() => Promise.all([db.collection('contacts').doc('ap1').delete(), db.collection('prospetti').doc('pap').delete(), ...calls.filter(k => k.contactId === 'ap1').map(k => db.collection('calls').doc(k.id).delete())]));
 });
 
 await test('possibili doppioni: stesso indirizzo tra studio e persona, non tra colleghi', async () => {
@@ -1633,6 +1634,38 @@ await test('regali: giri di consegna per settore, in agenda, consegnato, elimina
   await page.waitForFunction(id => !regali.get('2098').giri.some(g => g.id === id) && !window.__fake.docs('sopralluoghi').some(s => s.id === 'giro_2098_' + id), g0.id);
   await page.evaluate(() => Promise.all([...Array(9).keys()].map(i => db.collection('contacts').doc('gr' + i).delete()).concat(window.__fake.docs('sopralluoghi').filter(s => s.giroRegali).map(s => db.collection('sopralluoghi').doc(s.id).delete()))));
   await page.evaluate(() => { giftTab = 'lista'; giftYear = null; });
+});
+
+await test('regali: esclusi dai giri e giri rifatti da capo', async () => {
+  const Y = '2097', pts = [[45.10, 7.60], [45.12, 7.62], [45.11, 7.58], [45.02, 7.75], [45.00, 7.78], [45.04, 7.72]];
+  await page.evaluate(([Y, pts]) => Promise.all([
+    ...pts.map((p, i) => { const via = 'Via Esclusi ' + i, citta = 'Torino';
+      return db.collection('contacts').doc('gx' + i).set({ nome: 'X' + i, cognome: 'Fuori' + i, via, citta, geo: { lat: p[0], lng: p[1], a: via + ', ' + citta, v: GEO_V } }); }),
+    db.collection('regali').doc(Y).set({ anno: Y, esclusi: [], aggiunti: pts.map((p, i) => 'gx' + i), consegnati: {}, note: {}, criteri: { acq: false, tratt: false, inc: false },
+      giriCfg: { giorni: [1, 2, 3, 4, 5, 6], max: 3, ora: '09:00', sosta: 20, entro: Y + '-12-23' } }),
+  ]), [Y, pts]);
+  await page.waitForFunction(() => contacts.some(c => c.id === 'gx5') && regali.has('2097'));
+  await show_(page, 'regali', "giftYear='2097'; giftTab='giri'");
+  await page.click('#giroPlanBtn');
+  await page.waitForFunction(() => ((regali.get('2097') || {}).giri || []).length === 2 && !giroBusy, null, { timeout: 15000 });
+  const ids0 = await page.evaluate(() => regali.get('2097').giri.map(g => g.id).sort().join(','));
+  // scelta: tolgo due persone e rifaccio
+  await page.click('[data-giro-pick]');
+  await page.uncheck('[data-giro-in="gx0"]');
+  await page.uncheck('[data-giro-in="gx4"]');
+  await page.click('[data-giro-pick-save]');
+  await page.waitForFunction(ids0 => { const d = regali.get('2097'); return (d.fuoriGiro || []).length === 2 && !giroBusy && d.giri.map(g => g.id).sort().join(',') !== ids0; }, ids0, { timeout: 15000 });
+  const st = await page.evaluate(() => { const d = regali.get('2097'); return { people: d.giri.flatMap(g => g.tappe.flatMap(s => s.ids)).sort(), out: d.fuoriGiro.slice().sort(), n: d.giri.length, sops: window.__fake.docs('sopralluoghi').filter(s => s.giroAnno === '2097').length }; });
+  expect(st.people.join(',') === 'gx1,gx2,gx3,gx5' && st.out.join(',') === 'gx0,gx4', 'dopo aver escluso: ' + JSON.stringify(st));
+  expect(st.sops === st.n, 'impegni in agenda dei giri vecchi non tolti: ' + JSON.stringify(st));
+  // "escludi dai giri" su una persona dentro un giro
+  await page.evaluate(() => renderMain());
+  await page.click('[data-giro-out="gx1"]');
+  await page.waitForFunction(() => { const d = regali.get('2097'); return (d.fuoriGiro || []).includes('gx1') && !d.giri.some(g => g.tappe.some(s => s.ids.includes('gx1'))); });
+  const ok = await page.evaluate(() => regali.get('2097').giri.every(g => g.legs.length === g.tappe.length + 1));
+  expect(ok, 'percorso non ricalcolato dopo "escludi dai giri"');
+  await page.evaluate(() => Promise.all([...Array(6).keys()].map(i => db.collection('contacts').doc('gx' + i).delete()).concat(window.__fake.docs('sopralluoghi').filter(s => s.giroRegali).map(s => db.collection('sopralluoghi').doc(s.id).delete()))));
+  await page.evaluate(() => { giftTab = 'lista'; giftYear = null; giroPick = null; });
 });
 
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
