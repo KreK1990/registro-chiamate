@@ -321,7 +321,9 @@ Campi principali:
   (max 40). `navBack` la ripristina. Pulsante `[data-nav-back]`: su PC barra `#navBackBar` sopra #main ("← Oggi",
   `navLabel`: nome del cliente, del progetto...), sul telefono freccia nella barra in alto. Un modulo Attivita'
   appena salvato (entry -> pick) non entra nella pila. Telefonata aperta da un follow-up (Oggi, pagina Follow-up, riepilogo
-  laterale: `callReturnBack`): salvandola `callDone` fa `navBack` e si torna li' (2026-12-03; prima restava su Attivita'). #main ora sta dentro `.main-col` (min-height:0 serve al telefono).
+  laterale, "Richiama" in Oggi) o incontro da registrare (`openMeetRegister`, se non si era gia' nella scheda del cliente):
+  `callReturnBack` = id del contatto; salvando, `callDone` (Attivita') o `actDone` (scheda del contatto) fanno `navBack` e si torna
+  li' (2026-12-03, richieste dell'utente; scelta la registrazione completa invece di una finestrella). #main ora sta dentro `.main-col` (min-height:0 serve al telefono).
 - **Schede dentro l'app** (blocco omonimo dopo "Torna indietro", 2026-10-30): clic con la rotellina (`auxclick`) o
   Ctrl/Cmd+clic, ascoltati in cattura su document, su un elemento con un id di cliente (`TAB_CONTACT_ATTRS`:
   data-contact-id, -contact-open, -open-contact, -mail-contact-id, -map-contact, -seg-contact) o di progetto

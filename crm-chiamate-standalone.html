@@ -1382,7 +1382,7 @@ function renderMain(){
     });
     main.querySelectorAll('[data-fu-id]').forEach(btn=>{
       btn.addEventListener('click', ()=>{
-        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
+        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=selectedId; view='call'; callStep='entry';
         setActiveTab('navCall');
         renderMain();
       });
@@ -1409,7 +1409,7 @@ function renderMain(){
     bindFuForm(main);
     main.querySelectorAll('[data-fu-id]').forEach(btn=>{
       btn.addEventListener('click', ()=>{
-        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
+        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=selectedId; view='call'; callStep='entry';
         document.getElementById('navCall').classList.add('active');
         document.getElementById('navFollowup').classList.remove('active');
         renderMain();
@@ -1638,7 +1638,7 @@ function renderMain(){
         ${fuQuickHtml('callFollowUpDate', 'callFollowUpTime')}
         <button class="btn block" id="saveCallBtn">Salva telefonata</button>
       </div>`;
-    bindActForm({ prefix:'call', date:'callDate', fuDate:'callFollowUpDate', fuTime:'callFollowUpTime', saveBtn:'saveCallBtn', phoneSave: saveCall, contactId: ()=>selectedId, done: ()=>renderMain() });
+    bindActForm({ prefix:'call', date:'callDate', fuDate:'callFollowUpDate', fuTime:'callFollowUpTime', saveBtn:'saveCallBtn', phoneSave: saveCall, contactId: ()=>selectedId, done: ()=>actDone() });
     bindAutoFollowUp('callEsito', 'callFollowUpDate', 'callFollowUpTime', 'callDate');
     bindContactOff(c);
     document.getElementById('vcardBtn')?.addEventListener('click', ()=>downloadVCard(c));
@@ -1729,7 +1729,7 @@ function renderSidebarToday(){
   updateNavBadges();
   el.querySelectorAll('[data-fu-id]').forEach(row=>{
     row.addEventListener('click', ()=>{
-      selectedId=row.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
+      selectedId=row.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=selectedId; view='call'; callStep='entry';
       setActiveTab('navCall');
       renderMain();
     });
@@ -2305,7 +2305,7 @@ function bindTodo(main){
   main.querySelectorAll('[data-todo-snooze-p]').forEach(b=>b.addEventListener('click', ()=>{ b.disabled = true; upd('projects', b.dataset.todoSnoozeP, { rimandaAl: addDaysISO(todayISO(), 7) }); }));
   main.querySelectorAll('[data-todo-snooze-c]').forEach(b=>b.addEventListener('click', ()=>{ b.disabled = true; upd('contacts', b.dataset.todoSnoozeC, { rimandaAl: addDaysISO(todayISO(), 30) }); }));
   main.querySelectorAll('[data-todo-call]').forEach(b=>b.addEventListener('click', ()=>{
-    selectedId = b.dataset.todoCall; clearFollowUpOnEntry = false; view = 'call'; callStep = 'entry';
+    selectedId = b.dataset.todoCall; clearFollowUpOnEntry = false; callReturnBack = selectedId; view = 'call'; callStep = 'entry';
     setActiveTab('navCall'); renderMain();
   }));
   document.getElementById('aiRunBtn')?.addEventListener('click', runAiSugg);
@@ -4333,6 +4333,8 @@ document.addEventListener('click', e=>{
 function openMeetRegister(k){
   actPrefill = { contactId: k.contactId, data: k.appuntamento.slice(0,10), ora: k.appuntamento.slice(11,16), progetti: k.progetti || [], daAppuntamento: k.id };
   actFormType = 'incontro'; actFormFor = k.contactId;
+  // salvato l'incontro si torna da dove si e' partiti (2026-12-03), salvo se si era gia' nella scheda del cliente
+  callReturnBack = view==='detail' && selectedId===k.contactId ? null : k.contactId;
   selectedId = k.contactId; view = 'detail'; tableDetailCallId = null; editingCallId = null; confirmDeleteId = null; setActiveTab('navContacts'); renderMain();
   setTimeout(()=>document.getElementById('actFormCard')?.scrollIntoView({ block:'start' }), 0);
 }
@@ -4740,13 +4742,21 @@ function navApply(s){
   dashboardSubView = s.dashboardSubView; dashboardDrilldown = s.dashboardDrilldown; sopEdit = s.sopEdit; reteFocus = s.reteFocus;
   confirmDeleteId = null; confirmDeleteCallId = null; clearFollowUpOnEntry = false;
 }
-// Telefonata aperta da un follow-up (Oggi, pagina Follow-up, riepilogo laterale): salvandola si torna da dove si era partiti
-// (richiesta dell'utente 2026-12-03: dalla pagina Follow-up si restava su Attivita' e bisognava tornare indietro a mano).
-let callReturnBack = false;
+// Attivita' aperta da un'altra schermata (follow-up in Oggi, pagina Follow-up e riepilogo laterale, "Richiama" in Oggi, incontri da
+// registrare e appuntamenti passati con `openMeetRegister`): salvandola si torna da dove si era partiti (richieste dell'utente
+// 2026-12-03). `callReturnBack` = id del contatto per cui vale (un valore rimasto da un altro contatto non conta).
+let callReturnBack = null;
 function callDone(){
-  const prev = navStack[navStack.length-1], back = callReturnBack && prev && prev.s.view!=='call';
-  callReturnBack = false; selectedId = null; callStep = 'pick';
+  const prev = navStack[navStack.length-1], back = callReturnBack && callReturnBack===selectedId && prev && prev.s.view!=='call';
+  callReturnBack = null; selectedId = null; callStep = 'pick';
   if(back) navBack(); else renderCallFlow();
+}
+// Nella scheda del contatto (telefonata, incontro, mail): se l'attivita' era stata aperta da un'altra schermata si torna li'.
+function actDone(phone){
+  const prev = navStack[navStack.length-1];
+  const back = callReturnBack && callReturnBack===selectedId && prev && !(prev.s.view==='detail' && prev.s.selectedId===selectedId);
+  callReturnBack = null;
+  if(back) navBack(); else if(!phone) renderMain();
 }
 function navBack(){
   const prev = navStack.pop(); if(!prev) return;
@@ -11592,7 +11602,7 @@ function renderCallFlow(){
       </table></div>` : '<div class="empty">Nessuna attività precedente con questo contatto: nessun rischio di doppio inserimento.</div>'}
     </div>`;
   clearFollowUpOnEntry=false;
-  document.getElementById('changeContactBtn').addEventListener('click', ()=>{ callReturnBack=false; selectedId=null; callStep='pick'; renderCallFlow(); });
+  document.getElementById('changeContactBtn').addEventListener('click', ()=>{ callReturnBack=null; selectedId=null; callStep='pick'; renderCallFlow(); });
   document.getElementById('qcApptCheck').addEventListener('change', e=>{
     document.getElementById('qcApptWrap').classList.toggle('hidden', !e.target.checked);
   });
@@ -12107,6 +12117,7 @@ async function saveCall(){
     if(appuntamento) offerOutlookInvite({ id: newRef.id, ...newCall });
     document.getElementById('callNote').value='';
     document.getElementById('callMailCheck').checked = false;
+    actDone(true);
   }catch(e){ alert('Errore nel salvataggio: '+(e.message||e.code||'')); }
 }
 

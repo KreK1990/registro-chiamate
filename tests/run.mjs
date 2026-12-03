@@ -812,6 +812,8 @@ await test('attività: conversione dei vecchi incontri, incontro e mail registra
   await page.fill('#callMeetNote', 'incontro registrato da Oggi');
   await page.click('#saveCallBtn');
   await page.waitForFunction(() => { const m = calls.find(k => k.note === 'incontro registrato da Oggi'); const a = calls.find(k => k.id === 'k9a'); return m && a && a.incontroId === m.id; });
+  await page.waitForFunction(() => view === 'agenda', null, { timeout: 3000 }).catch(() => {});
+  expect(await page.evaluate(() => view) === 'agenda', 'salvato l\'incontro non torna su Oggi: ' + await page.evaluate(() => view));
   st = await page.evaluate(() => calls.find(k => k.note === 'incontro registrato da Oggi'));
   expect(st.daAppuntamento === 'k9a' && (st.progetti || []).includes('p2'), 'collegamento con l\'appuntamento: ' + JSON.stringify(st));
   const ag = await show_(page, 'agenda');
