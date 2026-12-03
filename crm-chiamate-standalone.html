@@ -1376,7 +1376,7 @@ function renderMain(){
     });
     main.querySelectorAll('[data-fu-id]').forEach(btn=>{
       btn.addEventListener('click', ()=>{
-        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; view='call'; callStep='entry';
+        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
         setActiveTab('navCall');
         renderMain();
       });
@@ -1403,7 +1403,7 @@ function renderMain(){
     bindFuForm(main);
     main.querySelectorAll('[data-fu-id]').forEach(btn=>{
       btn.addEventListener('click', ()=>{
-        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; view='call'; callStep='entry';
+        selectedId=btn.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
         document.getElementById('navCall').classList.add('active');
         document.getElementById('navFollowup').classList.remove('active');
         renderMain();
@@ -1723,7 +1723,7 @@ function renderSidebarToday(){
   updateNavBadges();
   el.querySelectorAll('[data-fu-id]').forEach(row=>{
     row.addEventListener('click', ()=>{
-      selectedId=row.dataset.fuId; clearFollowUpOnEntry=true; view='call'; callStep='entry';
+      selectedId=row.dataset.fuId; clearFollowUpOnEntry=true; callReturnBack=true; view='call'; callStep='entry';
       setActiveTab('navCall');
       renderMain();
     });
@@ -4733,6 +4733,14 @@ function navApply(s){
   callStep = s.callStep; editingCallId = s.editingCallId; portalTab = s.portalTab; apptSubView = s.apptSubView;
   dashboardSubView = s.dashboardSubView; dashboardDrilldown = s.dashboardDrilldown; sopEdit = s.sopEdit; reteFocus = s.reteFocus;
   confirmDeleteId = null; confirmDeleteCallId = null; clearFollowUpOnEntry = false;
+}
+// Telefonata aperta da un follow-up (Oggi, pagina Follow-up, riepilogo laterale): salvandola si torna da dove si era partiti
+// (richiesta dell'utente 2026-12-03: dalla pagina Follow-up si restava su Attivita' e bisognava tornare indietro a mano).
+let callReturnBack = false;
+function callDone(){
+  const prev = navStack[navStack.length-1], back = callReturnBack && prev && prev.s.view!=='call';
+  callReturnBack = false; selectedId = null; callStep = 'pick';
+  if(back) navBack(); else renderCallFlow();
 }
 function navBack(){
   const prev = navStack.pop(); if(!prev) return;
@@ -11476,11 +11484,11 @@ function renderCallFlow(){
       </table></div>` : '<div class="empty">Nessuna attività precedente con questo contatto: nessun rischio di doppio inserimento.</div>'}
     </div>`;
   clearFollowUpOnEntry=false;
-  document.getElementById('changeContactBtn').addEventListener('click', ()=>{ selectedId=null; callStep='pick'; renderCallFlow(); });
+  document.getElementById('changeContactBtn').addEventListener('click', ()=>{ callReturnBack=false; selectedId=null; callStep='pick'; renderCallFlow(); });
   document.getElementById('qcApptCheck').addEventListener('change', e=>{
     document.getElementById('qcApptWrap').classList.toggle('hidden', !e.target.checked);
   });
-  bindActForm({ prefix:'qc', date:'qcData', fuDate:'qcFollowUpDate', fuTime:'qcFollowUpTime', saveBtn:'saveQcBtn', phoneSave: saveQuickCall, contactId: ()=>selectedId, done: ()=>{ selectedId=null; callStep='pick'; renderCallFlow(); } });
+  bindActForm({ prefix:'qc', date:'qcData', fuDate:'qcFollowUpDate', fuTime:'qcFollowUpTime', saveBtn:'saveQcBtn', phoneSave: saveQuickCall, contactId: ()=>selectedId, done: ()=>callDone() });
   bindAutoFollowUp('qcEsito', 'qcFollowUpDate', 'qcFollowUpTime', 'qcData');
   main.querySelectorAll('tr[data-call-id]').forEach(tr=>{
     tr.addEventListener('click', ()=>{ tableDetailCallId=tr.dataset.callId; renderMain(); });
@@ -11505,7 +11513,7 @@ async function saveQuickCall(){
     await markOfferPresented(apptProj, appuntamento);
     await db.collection('contacts').doc(selectedId).update(contactUpdateAfterCall(selectedId, followUp, mail.email));
     if(appuntamento) offerOutlookInvite({ id: newRef.id, ...newCall });
-    selectedId=null; callStep='pick'; renderCallFlow();
+    callDone();
   }catch(e){ alert('Errore nel salvataggio: '+(e.message||e.code||'')); }
 }
 
