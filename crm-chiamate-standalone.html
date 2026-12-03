@@ -12304,8 +12304,8 @@ function esitoCell(k){
 }
 // Nome nella scheda del contatto: cliccandolo si cerca su Google la persona o lo studio (richiesta dell'utente 2026-12-03).
 function googleSearchUrl(c){
-  const who = c.cognome || c.nome ? [c.nome, c.cognome].filter(Boolean).join(' ') : '';
-  const q = [who, c.azienda && normName(c.azienda)!==normName(who) ? c.azienda : '', c.citta].filter(Boolean).join(' ') || fullName(c);
+  // 2026-12-03: solo professione + cognome + nome ("Ingegnere Caccamo Vincenzo"); lo studio da solo se non c'e' una persona
+  const q = c.cognome || c.nome ? [c.professione, c.cognome, c.nome].filter(Boolean).join(' ') : (c.azienda || fullName(c));
   return 'https://www.google.com/search?q=' + encodeURIComponent(q);
 }
 function fullName(c){

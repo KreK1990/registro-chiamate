@@ -1686,7 +1686,7 @@ await test('follow-up: registrata la telefonata si torna alla pagina Follow-up',
 await test('scheda contatto: il nome cerca su Google la persona e lo studio', async () => {
   await show_(page, 'detail', "selectedId='c1'");
   const a = await page.evaluate(() => { const l = document.querySelector('#main h2 a.name-search'); return l ? { href: l.href, t: l.target } : null; });
-  expect(a && a.t === '_blank' && a.href === 'https://www.google.com/search?q=' + encodeURIComponent('Mario Rossi Studio Rossi Torino'), 'link di ricerca: ' + JSON.stringify(a));
+  expect(a && a.t === '_blank' && a.href === 'https://www.google.com/search?q=' + encodeURIComponent('Architetto Rossi Mario'), 'link di ricerca: ' + JSON.stringify(a));
 });
 
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
