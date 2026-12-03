@@ -1683,6 +1683,12 @@ await test('follow-up: registrata la telefonata si torna alla pagina Follow-up',
   expect(await page.evaluate(() => view) === 'followup', 'dopo il salvataggio non torna ai follow-up: ' + await page.evaluate(() => view + ' ' + callStep));
 });
 
+await test('scheda contatto: il nome cerca su Google la persona e lo studio', async () => {
+  await show_(page, 'detail', "selectedId='c1'");
+  const a = await page.evaluate(() => { const l = document.querySelector('#main h2 a.name-search'); return l ? { href: l.href, t: l.target } : null; });
+  expect(a && a.t === '_blank' && a.href === 'https://www.google.com/search?q=' + encodeURIComponent('Mario Rossi Studio Rossi Torino'), 'link di ricerca: ' + JSON.stringify(a));
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));

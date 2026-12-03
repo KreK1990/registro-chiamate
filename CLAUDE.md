@@ -88,6 +88,8 @@ Campi principali:
   giorni (7) alle 09:00 se vuoto (`bindAutoFollowUp`, segnato `data-auto`, tolto se l'esito
   cambia e la data non e' stata toccata). `TODO_DEFAULTS.nonRaggiunto` portato da 30 a 7 (richiesta
   dell'utente 2026-10-08: chi non risponde va riprovato dopo circa una settimana).
+  **Nome che cerca su Google** (2026-12-03): nella scheda il nome (h2) e' un link `.name-search` a `googleSearchUrl(c)` (nome e
+  cognome, studio se diverso, citta') in una scheda nuova del browser.
   **Salva nella rubrica del telefono** (scheda contatto, blocco omonimo): `vcardText` (vCard 3.0: N, FN,
   ORG, TITLE, TEL cell/lavoro, EMAIL, ADR; niente note) scaricato come .vcf (`downloadVCard`); su
   iPhone apre "Nuovo contatto". Una tantum, scelta dell'utente 2026-10-12 (no export di massa, no CardDAV).

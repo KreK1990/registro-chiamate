@@ -589,6 +589,8 @@ body.foto-open{overflow:hidden;}
 .pn-row{display:grid;grid-template-columns:auto minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);}
 .pn-row input:not([type=checkbox]){margin:0;}
 @media (max-width:720px){ .pn-row{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);} .pn-studio{grid-column:2 / 4;} .pn-row [data-pn-nome]{grid-column:2;} .pn-row [data-pn-skip]{grid-column:2 / 4;justify-self:start;} }
+.name-search{color:inherit;text-decoration:none;}
+.name-search:hover{text-decoration:underline;}
 .merge-cand{padding:8px 4px;border-bottom:1px solid var(--border);cursor:pointer;}
 .merge-cand:hover{background:var(--accent-soft);}
 .mail-drop.drop-on{border-color:var(--accent);background:var(--accent-soft);}
@@ -1559,7 +1561,7 @@ function renderMain(){
       </div>
       ${contactOffHtml(c)}${mergeFormHtml(c)}
       <div class="card">
-        <h2>${esc(fullName(c))}${offTag(c)}</h2>
+        <h2><a class="name-search" href="${googleSearchUrl(c)}" target="_blank" rel="noopener" title="Cerca su Google">${esc(fullName(c))}</a>${offTag(c)}</h2>
         <div style="color:var(--muted);font-size:14px;">${esc(c.professione||'')}${c.professione&&c.azienda?' · ':''}${esc(c.azienda||'')}</div>
         <div style="margin-top:8px;font-size:14px;">${phoneLinks(c)}${(c.cellulare||c.telefono)&&c.email?' · ':''}${c.email?`<a href="mailto:${esc(c.email)}" class="addr-link">${esc(c.email)}</a>`:''}</div>
         ${fullAddress(c)?`<div style="margin-top:4px;font-size:14px;"><a href="${mapsUrl(c)}" target="_blank" rel="noopener" class="addr-link">${esc(fullAddress(c))} · Vedi su Maps</a></div>`:''}
@@ -12299,6 +12301,12 @@ function esitoCell(k){
   if(isMailAct(k)) return `${actTag(k)}${k.oggetto ? ' '+esc(k.oggetto) : ''}`;
   if(isApptCall(k)) return `<span class="esito-tag appt">${esc(k.esito||'Appuntamento fissato')}</span>`;
   return esc(k.esito||'—');
+}
+// Nome nella scheda del contatto: cliccandolo si cerca su Google la persona o lo studio (richiesta dell'utente 2026-12-03).
+function googleSearchUrl(c){
+  const who = c.cognome || c.nome ? [c.nome, c.cognome].filter(Boolean).join(' ') : '';
+  const q = [who, c.azienda && normName(c.azienda)!==normName(who) ? c.azienda : '', c.citta].filter(Boolean).join(' ') || fullName(c);
+  return 'https://www.google.com/search?q=' + encodeURIComponent(q);
 }
 function fullName(c){
   if(c.cognome) return `${c.cognome} ${c.nome||''}`.trim();
