@@ -1689,6 +1689,32 @@ await test('scheda contatto: il nome cerca su Google la persona e lo studio', as
   expect(a && a.t === '_blank' && a.href === 'https://www.google.com/search?q=' + encodeURIComponent('Architetto Rossi Mario'), 'link di ricerca: ' + JSON.stringify(a));
 });
 
+await test('calendario settimanale: appuntamento trascinato su un altro giorno, ora chiesta, annulla', async () => {
+  await show_(page, 'appt', "apptSubView='calendar'; apptWeekOffset=0");
+  const days = await page.evaluate(() => [...document.querySelectorAll('[data-cal-day]')].map(d => d.dataset.calDay));
+  expect(days.length === 7, 'colonne dei giorni: ' + days.join(','));
+  const from = days[0], to = days[4];
+  await page.evaluate(d => db.collection('calls').doc('kdrag').set({ contactId: 'c4', data: d, esito: 'Appuntamento fissato', appuntamento: d + 'T10:00', note: 'da trascinare', createdAt: Date.now() }), from);
+  await page.waitForFunction(() => calls.some(k => k.id === 'kdrag'), null, { timeout: 4000 }).catch(() => { throw new Error('attivita non arrivata'); });
+  await page.evaluate(() => { apptSearch = ''; document.activeElement && document.activeElement.blur(); renderMain(); });
+  await page.waitForFunction(() => !!document.querySelector('[data-cal-day] [data-appt-call-id="kdrag"]'), null, { timeout: 3000 });
+  const a = await page.$('[data-appt-call-id="kdrag"]'), b = await page.$(`[data-cal-day="${to}"]`);
+  const ra = await a.boundingBox(), rb = await b.boundingBox();
+  await page.mouse.move(ra.x + 10, ra.y + 8); await page.mouse.down();
+  await page.mouse.move(ra.x + 40, ra.y + 20, { steps: 4 });
+  await page.mouse.move(rb.x + rb.width / 2, rb.y + 30, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForSelector('#calTime', { timeout: 2000 });
+  expect(await page.evaluate(() => view) === 'appt', 'il rilascio ha aperto qualcosa invece di chiedere l\'ora');
+  expect(await page.inputValue('#calTime') === '10:00', 'ora proposta: ' + await page.inputValue('#calTime'));
+  await page.selectOption('#calTime', '11:30');
+  await page.click('#calGo');
+  await page.waitForFunction(t => (calls.find(k => k.id === 'kdrag') || {}).appuntamento === t + 'T11:30', to, { timeout: 4000 }).catch(async () => { throw new Error('dopo Sposta: ' + await page.evaluate(() => JSON.stringify([(calls.find(k => k.id === 'kdrag') || {}).appuntamento, document.getElementById('noticeBar').innerText]))); });
+  await page.click('#calUndo');
+  await page.waitForFunction(f => (calls.find(k => k.id === 'kdrag') || {}).appuntamento === f + 'T10:00', from);
+  await page.evaluate(() => db.collection('calls').doc('kdrag').delete());
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));

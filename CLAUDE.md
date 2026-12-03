@@ -603,6 +603,10 @@ Campi principali:
   client e `netlify/functions/calendar.js`, agenda per pianificare, "Suggerisci quando" (legge anche il campo del
   modulo aperto), elenco appuntamenti, righe del giorno e dettaglio attivita'. Calendario settimanale (2026-11-04): sotto il nome
   `.appt-chip-addr` con `apptPlace` (sopralluoghi: `sopAddr` se diverso dal titolo), per capire a colpo d'occhio la zona.
+  **Trascinamento nel calendario settimanale** (blocco omonimo, 2026-12-03): colonne `data-cal-day`; un `.appt-chip` (appuntamento,
+  sopralluogo, impegno personale, giro dei regali) trascinato su un altro giorno (mouse dopo 6 px, telefono dopo 350 ms) chiede l'ora
+  nella barra in alto (`calMove`, proposta quella di prima), poi salva e offre "Annulla" (`calMoveNotice`). Incontri gia' registrati
+  no; i giri aggiornano `regali.giri` (data e ora) con `giroSync`. Il clic dopo il rilascio sul calendario e' ignorato.
 - **Invito Outlook** (blocco "Invito Outlook"): pulsante "Invia invito Outlook" sugli
   appuntamenti futuri (elenco Appuntamenti, dettaglio della chiamata) e proposta nella barra in
   alto dopo aver fissato un appuntamento (solo versione online, `offerOutlookInvite`). Apre il
