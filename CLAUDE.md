@@ -370,6 +370,10 @@ Campi principali:
   `giroPick`, "Salva e rifai i giri") e "escludi dai giri" sulla persona nel giro (`giroExclude`: la toglie dai giri futuri e ricalcola
   il percorso). "Rifai tutti i giri" (conferma inline `giroRedo`) = `giroPlan(true)`: cancella i giri dopo oggi (e i loro impegni) e
   li rifa' con tutti i non consegnati; restano quelli di oggi e passati.
+  **Tipologie** (2026-12-04): `giroTipo` = ordine (kind acq) / offerta (off) / potenziali (il resto); `giriCfg.tipi` spunte "Chi consegnare
+  con i giri"; le spente restano fuori (`giroEligible`). Riquadro "Non nei giri" (tipologie spente o esclusi a mano) con "Aggiungi al
+  giro di…" (`giroAddTo`: stessa tappa se stesso punto, percorso ricalcolato, `regali.dentroGiro` li tiene anche rifacendo i giri;
+  "escludi dai giri" li toglie da dentroGiro).
 - **Cantieri segnalati** (Progetti -> "Cantieri segnalati (N)", `view='segnalati'`, blocco omonimo, 2026-10-29): lavori
   accennati dai clienti negli incontri, non ancora progetti, da non perdere. Collection `segnalazioni` (nei backup):
   {contactId (chi l'ha segnalato), il, titolo, via, citta, avvio e pronto 'YYYY-MM' (avvio del cantiere, progetto da

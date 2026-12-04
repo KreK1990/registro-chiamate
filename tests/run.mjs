@@ -1717,6 +1717,39 @@ await test('calendario settimanale: appuntamento trascinato su un altro giorno, 
   await page.evaluate(() => db.collection('calls').doc('kdrag').delete());
 });
 
+await test('regali: tipologie nei giri (potenziali fuori) e aggiunta a mano a un giro', async () => {
+  const Y = '2096', pts = [[45.10, 7.60], [45.12, 7.62], [45.11, 7.58], [45.02, 7.75]];
+  await page.evaluate(([Y, pts, d]) => Promise.all([
+    ...pts.map((p, i) => { const via = 'Via Tipi ' + i, citta = 'Torino';
+      return db.collection('contacts').doc('gt' + i).set({ nome: 'T' + i, cognome: 'Tipo' + i, via, citta, geo: { lat: p[0], lng: p[1], a: via + ', ' + citta, v: GEO_V } }); }),
+    db.collection('projects').doc('pgt').set({ codice: '4800777', nome: 'Commessa tipi', fasi: { richiesta: d, confermaOrdine: d }, partecipanti: [{ contactId: 'gt0', ruolo: 'Impresa' }, { contactId: 'gt1', ruolo: 'Impresa' }], createdAt: Date.now() }),
+    db.collection('regali').doc(Y).set({ anno: Y, esclusi: [], aggiunti: ['gt2', 'gt3'], consegnati: {}, note: {}, criteri: { acq: true, tratt: false, inc: false },
+      giriCfg: { giorni: [1, 2, 3, 4, 5, 6], max: 5, ora: '09:00', sosta: 20, entro: Y + '-12-23', tipi: { ordine: true, offerta: true, potenziali: false } } }),
+  ]), [Y, pts, daysAgo(10)]);
+  await page.waitForFunction(() => contacts.some(c => c.id === 'gt3') && projects.some(p => p.id === 'pgt') && regali.has('2096'));
+  await show_(page, 'regali', "giftYear='2096'; giftTab='giri'");
+  const tipi = await page.evaluate(() => giftList().inList.filter(x => x.c.id.startsWith('gt')).map(x => x.c.id + ':' + giroTipo(x)).sort().join(','));
+  expect(tipi === 'gt0:ordine,gt1:ordine,gt2:potenziali,gt3:potenziali', 'tipologie: ' + tipi);
+  expect(!(await page.isChecked('[data-giro-tipo="potenziali"]')) && await page.isChecked('[data-giro-tipo="ordine"]'), 'spunte delle tipologie');
+  await page.click('#giroPlanBtn');
+  await page.waitForFunction(() => ((regali.get('2096') || {}).giri || []).length >= 1 && !giroBusy, null, { timeout: 15000 });
+  let people = await page.evaluate(() => regali.get('2096').giri.flatMap(g => g.tappe.flatMap(s => s.ids)).filter(id => id.startsWith('gt')).sort().join(','));
+  expect(people === 'gt0,gt1', 'nei giri solo i clienti con ordine: ' + people);
+  await page.evaluate(() => renderMain());
+  expect(!!(await page.$('[data-giro-not="gt2"]')) && !!(await page.$('[data-giro-not="gt3"]')), 'i potenziali non compaiono in "Non nei giri"');
+  const gid = await page.evaluate(() => regali.get('2096').giri[0].id);
+  await page.evaluate(() => { document.querySelector('.giro-not').open = true; });
+  await page.selectOption('[data-giro-add="gt2"]', gid);
+  await page.waitForFunction(gid => { const d = regali.get('2096'); const g = d.giri.find(x => x.id === gid); return g && g.tappe.some(s => s.ids.includes('gt2')) && (d.dentroGiro || []).includes('gt2'); }, gid);
+  // rifacendo i giri il potenziale aggiunto a mano resta, l'altro no
+  await page.evaluate(() => giroPlan(true));
+  await page.waitForFunction(() => !giroBusy);
+  people = await page.evaluate(() => regali.get('2096').giri.flatMap(g => g.tappe.flatMap(s => s.ids)).filter(id => id.startsWith('gt')).sort().join(','));
+  expect(people === 'gt0,gt1,gt2', 'dopo "Rifai tutti i giri": ' + people);
+  await page.evaluate(() => Promise.all([...Array(4).keys()].map(i => db.collection('contacts').doc('gt' + i).delete()).concat([db.collection('projects').doc('pgt').delete()], window.__fake.docs('sopralluoghi').filter(s => s.giroRegali).map(s => db.collection('sopralluoghi').doc(s.id).delete()))));
+  await page.evaluate(() => { giftTab = 'lista'; giftYear = null; });
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));
