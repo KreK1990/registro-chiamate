@@ -196,7 +196,8 @@ Campi principali:
   (`projEventsListView`, drill kind projEvents / ordersMonth).
 - Progetti di cui si e' parlato: indicabili per ogni chiamata (non solo appuntamenti);
   `consegnaOfferta` vale solo con appuntamento. Scheda progetto: mappa del cantiere in alto a
-  destra (`.proj-head`), "Chiamate e incontri collegati".
+  destra (`.proj-head`), figure coinvolte in alto al centro (`.proj-head-people`: nome, ruolo, studio, telefoni;
+  2026-12-09, prima si vedevano solo nel riquadro sotto o in "Modifica"), "Chiamate e incontri collegati".
 - **Forecast** (voce di menu): solo commesse aperte (`!isLost && !isWon`). Campi sul
   progetto: `probabilita` (0-100; se assente si usa `FORECAST_DEFAULT_PROB` per fase,
   mostrata come "suggerita") e `chiusuraPrevista` ('YYYY-MM'). Ponderato = importoOfferta

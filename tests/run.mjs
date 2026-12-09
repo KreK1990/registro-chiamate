@@ -1793,6 +1793,13 @@ await test('regali: tabella con tipologie, quantita\' e scorte', async () => {
   await page.evaluate(() => { giftTab = 'lista'; });
 });
 
+await test('scheda progetto: figure coinvolte anche in alto', async () => {
+  await show_(page, 'projectDetail', "selectedProjectId='p1'");
+  const st = await page.evaluate(() => { const box = document.querySelector('.proj-head .proj-head-people'); const p = projects.find(x => x.id === 'p1'); const names = (p.partecipanti || []).map(x => contacts.find(c => c.id === x.contactId)).filter(Boolean).map(fullName); return { ok: !!box && names.every(n => box.innerText.includes(n)), n: names.length, txt: box ? box.innerText : '' }; });
+  expect(st.ok && st.n > 0, 'figure in alto: ' + JSON.stringify(st));
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'progetto-testata.png') });
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));

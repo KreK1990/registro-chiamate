@@ -813,7 +813,10 @@ details[open] > summary .part-toggle::before{content:"\25BE  ";}
 .ptrack.lost .pt-dot.done,.ptrack.lost .ptrack-fill{background:var(--muted);border-color:var(--muted);}
 .ptrack.lost .pt-dot.current{box-shadow:none;}
 
-.proj-head{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start;}
+.proj-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 320px;gap:18px;align-items:start;}
+.proj-head-people{font-size:13.5px;}
+.proj-head-people .php-row{padding:5px 0;border-bottom:1px solid var(--border);}
+.proj-head-people .php-row:last-child{border-bottom:0;}
 @media (max-width:980px){ .proj-head{grid-template-columns:minmax(0,1fr);} .proj-head .proj-map{height:220px;} }
 .proj-head .proj-map{margin-top:0;height:230px;}
 .dash-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:6px;}
@@ -10030,6 +10033,11 @@ function projectDetailView(){
         ${p.offertaUrl ? `<div><label>Offerta</label><div style="font-size:14px;"><a href="${esc(p.offertaUrl)}" target="_blank" rel="noopener" class="addr-link">Apri il PDF dell'offerta</a></div></div>` : ''}
       </div>
       ${p.note ? `<div style="margin-top:10px;font-size:14px;color:var(--muted);white-space:pre-wrap;">${esc(p.note)}</div>` : ''}
+      </div>
+      <div class="proj-head-people">
+        <label>Figure coinvolte</label>
+        ${(p.partecipanti||[]).length ? (p.partecipanti||[]).map(x=>{ const c = byId[x.contactId]; if(!c) return '';
+          return `<div class="php-row"><span class="name-link" data-open-contact="${c.id}">${esc(fullName(c))}</span>${x.ruolo ? ` <span class="fc-note">· ${esc(x.ruolo)}</span>` : ''}${c.azienda ? `<div class="fc-note">${esc(c.azienda)}</div>` : ''}${c.cellulare||c.telefono ? `<div>${phoneLinks(c, 'font-size:12.5px;')}</div>` : ''}</div>`; }).join('') : '<div class="fc-note">Nessuna figura: aggiungile con "Modifica".</div>'}
       </div>
       ${geoEditing('projects', p.id) ? geoEditHtml(p) : p.via||p.citta ? `<div class="map-embed proj-map"><iframe src="${mapEmbedUrl(p)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Mappa del cantiere: ${esc(projectAddress(p))}"></iframe></div>` : ''}
      </div>
