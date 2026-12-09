@@ -1775,6 +1775,24 @@ await test('regali: consegna in cantiere invece che in sede, il giro si ricalcol
   await page.evaluate(() => { giftTab = 'lista'; giftYear = null; giroPlace = null; });
 });
 
+await test('regali: tabella con tipologie, quantita\' e scorte', async () => {
+  const y = await page.evaluate(() => todayISO().slice(0, 4));
+  await show_(page, 'regali', "giftYear=null; giftTab='tabella'; giftTabFilter='tutti'");
+  const rows = await page.$$eval('.gift-table tbody tr', r => r.length);
+  expect(rows >= 2 && !!(await page.$('[data-gift-stock="cesta"]')), 'tabella vuota o scorte assenti: ' + rows);
+  const tot0 = await page.evaluate(() => giftList().inList.reduce((s, x) => s + x.qta.vino, 0));
+  await page.fill('[data-gift-stock="vino"]', String(tot0));
+  await page.press('[data-gift-stock="vino"]', 'Tab');
+  await page.waitForFunction(y => ((window.__fake.docs('regali').find(d => d.id === y) || {}).scorte || {}).vino != null, y);
+  const id = await page.evaluate(() => document.querySelector('.gift-table [data-gift-q$="|vino|1"]').dataset.giftQ.split('|')[0]);
+  const v0 = await page.evaluate(id => giftList().inList.find(x => x.c.id === id).qta.vino, id);
+  await page.click(`.gift-table [data-gift-q="${id}|vino|1"]`);
+  await page.waitForFunction(([y, id, v]) => ((((window.__fake.docs('regali').find(d => d.id === y) || {}).qta || {})[id]) || {}).vino === v + 1, [y, id, v0]);
+  await page.waitForFunction(() => /1 in più di quelle che hai/.test(document.getElementById('main').innerText), null, { timeout: 3000 }).catch(() => {});
+  expect(/1 in più di quelle che hai/.test(await page.evaluate(() => document.getElementById('main').innerText)), 'avviso di scorte superate assente');
+  await page.evaluate(() => { giftTab = 'lista'; });
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));

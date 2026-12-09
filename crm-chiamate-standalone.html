@@ -203,6 +203,14 @@ mark.hl{background:#fff176;color:#1a1a1a;border-radius:2px;padding:0 1px;}
 .giro-pick-row input{width:auto;margin:0;}
 .giro-past h3{color:var(--muted);}
 @media (max-width:720px){ .giro-stops li{grid-template-columns:48px minmax(0,1fr);} .giro-move{grid-column:2;justify-self:start;} }
+.gtab-stocks{display:flex;flex-wrap:wrap;gap:10px 28px;}
+.gtab-stock input{width:90px;}
+.gtab-bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px;font-size:13px;}
+.gtab-bar label{display:flex;align-items:center;gap:6px;margin:0;}
+.gtab-wrap{overflow-x:auto;}
+.gift-table td,.gift-table th{vertical-align:top;font-size:13px;}
+.gift-table tr.done td{opacity:.6;}
+.gift-table .gift-qty{white-space:nowrap;}
 .gift-row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:6px 12px;align-items:start;padding:8px 0;border-top:1px solid var(--border);font-size:13.5px;}
 .gift-row.done .gift-main > .name-link{text-decoration:line-through;color:var(--muted);}
 .gift-check{margin:0;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;}
@@ -6597,7 +6605,51 @@ function giftList(){
 function giftAddr(c){ return fullAddress(c) || (findStudio(c.azienda) || {}).via || ''; }
 function giftView(){
   const html = giftListView(), cut = html.indexOf('<!--gift-body-->');
-  return giftTab==='giri' && cut >= 0 ? html.slice(0, cut) + giroView() : html;
+  if(cut < 0 || giftTab==='lista') return html;
+  return html.slice(0, cut) + (giftTab==='giri' ? giroView() : giftTableView());
+}
+// Tabella dei regali (Regali di Natale -> "Tabella", richiesta 2026-12-09): una riga per persona con tipologia (`giroTipo`),
+// motivo, citta', giro, consegnato e ceste/bottiglie con − / + (stessi `data-gift-q` della lista); in alto le scorte
+// (`regali.scorte` {cesta, vino}, modificabili) e quante ne restano da assegnare, in rosso se si va oltre. Ordinamento
+// `giftTabSort` (tipologia, nome, citta') e filtro `giftTabFilter` (tutti, senza nulla assegnato, da consegnare).
+let giftTabSort = 'tipo', giftTabFilter = 'tutti';
+function giftTableView(){
+  const doc = giftDoc(), { inList } = giftList(), cons = doc.consegnati || {}, sc = doc.scorte || {};
+  const tot = { cesta: inList.reduce((s,x)=>s+x.qta.cesta, 0), vino: inList.reduce((s,x)=>s+x.qta.vino, 0) };
+  const giroOf = id=>{ const g = giroList().filter(g=>g.tappe.some(s=>s.ids.includes(id))).pop(); return g ? giroDayLabel(g.data).replace(/^\S+ /, '') : ''; };
+  const ord = { ordine: 0, offerta: 1, potenziali: 2 }, tl = { ordine: 'Ordine', offerta: 'Offerta in discussione', potenziali: 'Potenziale' };
+  let rows = inList.slice();
+  if(giftTabFilter==='senza') rows = rows.filter(x=>!x.qta.cesta && !x.qta.vino);
+  if(giftTabFilter==='daCons') rows = rows.filter(x=>!cons[x.c.id]);
+  const city = x=>x.c.citta || (findStudio(x.c.azienda) || {}).citta || '';
+  rows.sort((a,b)=>giftTabSort==='nome' ? fullName(a.c).localeCompare(fullName(b.c))
+    : giftTabSort==='citta' ? city(a).localeCompare(city(b)) || fullName(a.c).localeCompare(fullName(b.c))
+    : ord[giroTipo(a)] - ord[giroTipo(b)] || fullName(a.c).localeCompare(fullName(b.c)));
+  const stock = (k, l)=>{ const have = sc[k]; const left = have!=null && have!=='' ? Number(have) - tot[k] : null;
+    return `<div class="gtab-stock"><label>${l} disponibili</label><input type="number" min="0" data-gift-stock="${k}" value="${have!=null ? esc(String(have)) : ''}" placeholder="?">
+      <div class="fc-note">assegnate <strong>${tot[k]}</strong>${left==null ? '' : left < 0 ? ` · <strong style="color:var(--danger);">${-left} in più di quelle che hai</strong>` : ` · ne restano <strong>${left}</strong>`}</div></div>`; };
+  const qty = (x, k, l)=>`<div class="gift-qty"><button type="button" class="btn secondary small" data-gift-q="${x.c.id}|${k}|-1" ${x.qta[k] ? '' : 'disabled'} aria-label="Meno ${l}">−</button><strong>${x.qta[k]}</strong><button type="button" class="btn secondary small" data-gift-q="${x.c.id}|${k}|1" aria-label="Più ${l}">+</button></div>`;
+  return `<div class="card">
+      <div class="gtab-stocks">${stock('cesta', 'Ceste')}${stock('vino', 'Bottiglie')}</div>
+      <div class="gtab-bar">
+        <label>Ordina per <select data-gift-tab-sort style="width:auto;">${[['tipo', 'tipologia'], ['nome', 'nome'], ['citta', 'città']].map(([k, l])=>`<option value="${k}" ${giftTabSort===k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Mostra <select data-gift-tab-filter style="width:auto;">${[['tutti', 'tutti'], ['senza', 'senza nulla assegnato'], ['daCons', 'da consegnare']].map(([k, l])=>`<option value="${k}" ${giftTabFilter===k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <span class="fc-note">${rows.length} ${rows.length===1 ? 'persona' : 'persone'}</span>
+      </div>
+    </div>
+    <div class="gtab-wrap"><table class="calls-table gift-table">
+      <thead><tr><th>Persona</th><th>Tipologia</th><th>Motivo</th><th>Città</th><th>Ceste</th><th>Bottiglie</th><th>Giro</th><th>Consegnato</th></tr></thead>
+      <tbody>${rows.map(x=>`<tr class="${cons[x.c.id] ? 'done' : ''}">
+        <td><span class="name-link" data-contact-open="${x.c.id}">${esc(fullName(x.c))}</span>${x.c.azienda ? `<div class="fc-note">${esc(x.c.azienda)}</div>` : ''}</td>
+        <td><span class="net-tag ${giroTipo(x)==='ordine' ? 'net-acquisito' : giroTipo(x)==='offerta' ? 'net-trattativa' : ''}">${tl[giroTipo(x)]}</span></td>
+        <td class="fc-note">${esc(x.parts.slice(0, 2).join(' · '))}${x.parts.length > 2 ? ` e altre ${x.parts.length - 2}` : ''}</td>
+        <td>${esc(city(x))}</td>
+        <td>${qty(x, 'cesta', 'ceste')}</td><td>${qty(x, 'vino', 'bottiglie')}</td>
+        <td>${esc(giroOf(x.c.id))}</td>
+        <td><label class="gift-check"><input type="checkbox" data-gift-done="${x.c.id}" ${cons[x.c.id] ? 'checked' : ''}> ${cons[x.c.id] ? fmtDate(cons[x.c.id]) : ''}</label></td>
+      </tr>`).join('') || '<tr><td colspan="8" class="empty">Nessuno.</td></tr>'}</tbody>
+      <tfoot><tr><th colspan="4">Totale</th><th>${tot.cesta}</th><th>${tot.vino}</th><th colspan="2"></th></tr></tfoot>
+    </table></div>`;
 }
 function giftListView(){
   if(!giftYear) giftYear = todayISO().slice(0,4);
@@ -6630,7 +6682,7 @@ function giftListView(){
   return `<div class="top-actions" style="justify-content:space-between;"><button class="btn secondary small" id="giftBackBtn">← Contatti</button>
       <div style="display:flex;gap:6px;"><select id="giftYear" style="width:auto;">${years.map(y=>`<option ${y===giftYear ? 'selected' : ''}>${y}</option>`).join('')}</select><button class="btn secondary small" id="giftXlsBtn">⬇ Scarica Excel</button></div></div>
     <h2 style="margin-bottom:4px;">Regali di Natale ${giftYear}</h2>
-    <div class="seg-btns" style="margin:4px 0 10px;"><button class="btn ${giftTab==='giri' ? 'secondary ' : ''}small" data-gift-tab="lista">Lista dei regali</button><button class="btn ${giftTab==='giri' ? '' : 'secondary '}small" data-gift-tab="giri">Giri di consegna</button></div>
+    <div class="seg-btns" style="margin:4px 0 10px;">${[['lista', 'Lista dei regali'], ['tabella', 'Tabella'], ['giri', 'Giri di consegna']].map(([k, l])=>`<button class="btn ${giftTab===k ? '' : 'secondary '}small" data-gift-tab="${k}">${l}</button>`).join('')}</div>
     <!--gift-body-->
     <div class="fc-note" style="margin-bottom:12px;">${inList.length} persone · da comprare <strong>${inList.reduce((s,x)=>s+x.qta.cesta, 0)} ceste di alimenti</strong> e <strong>${inList.reduce((s,x)=>s+x.qta.vino, 0)} bottiglie</strong> · ${done} consegnati. Lista proposta dalle commesse e dagli incontri: togli chi non serve, aggiungi chi manca.</div>
     <div class="card">
@@ -6659,6 +6711,10 @@ async function giftExportXlsx(){
 }
 function bindGift(main){
   const fail = e=>alert('Non salvato: '+(e.message || e.code || ''));
+  main.querySelector('[data-gift-tab-sort]')?.addEventListener('change', e=>{ giftTabSort = e.target.value; renderMain(); });
+  main.querySelector('[data-gift-tab-filter]')?.addEventListener('change', e=>{ giftTabFilter = e.target.value; renderMain(); });
+  main.querySelectorAll('[data-gift-stock]').forEach(inp=>inp.addEventListener('change', ()=>{ const v = inp.value.trim(); const k = inp.dataset.giftStock, n = v==='' ? null : Math.max(0, +v || 0);
+    giftSave({ scorte: { ...(giftDoc().scorte || {}), [k]: n } }).then(async ()=>{ for(let w = 0; w < 30 && ((giftDoc().scorte || {})[k] ?? null)!==n; w++) await new Promise(r=>setTimeout(r, 100)); renderMain(); }).catch(fail); }));
   const doc = ()=>giftDoc();
   main.querySelector('#giftBackBtn')?.addEventListener('click', ()=>{ view = 'contactsList'; renderMain(); });
   main.querySelector('#giftYear')?.addEventListener('change', e=>{ giftYear = e.target.value; renderMain(); });
