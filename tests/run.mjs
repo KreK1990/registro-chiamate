@@ -1750,6 +1750,31 @@ await test('regali: tipologie nei giri (potenziali fuori) e aggiunta a mano a un
   await page.evaluate(() => { giftTab = 'lista'; giftYear = null; });
 });
 
+await test('regali: consegna in cantiere invece che in sede, il giro si ricalcola', async () => {
+  const Y = '2095';
+  await page.evaluate(([Y, d]) => Promise.all([
+    db.collection('contacts').doc('gl0').set({ nome: 'L0', cognome: 'Luogo', via: 'Via Sede 1', citta: 'Torino', geo: { lat: 45.07, lng: 7.68, a: 'Via Sede 1, Torino', v: GEO_V } }),
+    db.collection('contacts').doc('gl1').set({ nome: 'L1', cognome: 'Altro', via: 'Via Sede 2', citta: 'Torino', geo: { lat: 45.09, lng: 7.65, a: 'Via Sede 2, Torino', v: GEO_V } }),
+    db.collection('projects').doc('pgl').set({ codice: '4800888', nome: 'Cantiere Casale', via: 'Via Cantiere 5', citta: 'Casale', fasi: { richiesta: d }, partecipanti: [{ contactId: 'gl0', ruolo: 'Impresa' }], createdAt: Date.now() }),
+    db.collection('regali').doc(Y).set({ anno: Y, esclusi: [], aggiunti: ['gl0', 'gl1'], consegnati: {}, note: {}, criteri: { acq: false, tratt: false, inc: false },
+      giriCfg: { giorni: [1, 2, 3, 4, 5, 6], max: 5, ora: '09:00', sosta: 20, entro: Y + '-12-23' } }),
+  ]), [Y, daysAgo(10)]);
+  await page.waitForFunction(() => contacts.some(c => c.id === 'gl1') && projects.some(p => p.id === 'pgl') && regali.has('2095'));
+  await show_(page, 'regali', "giftYear='2095'; giftTab='giri'");
+  await page.click('#giroPlanBtn');
+  await page.waitForFunction(() => ((regali.get('2095') || {}).giri || []).length >= 1 && !giroBusy, null, { timeout: 15000 });
+  await page.evaluate(() => renderMain());
+  await page.click('[data-giro-place="gl0"]');
+  await page.selectOption('[data-giro-place-box="gl0"] [data-giro-place-sel]', 'p:pgl');
+  await page.click('[data-giro-place-box="gl0"] [data-giro-place-save]');
+  await page.waitForFunction(() => { const d = regali.get('2095'); return d.luogo && d.luogo.gl0 && d.luogo.gl0.pid === 'pgl'; }, null, { timeout: 8000 });
+  await page.waitForFunction(() => regali.get('2095').giri.some(g => g.tappe.some(s => s.ids.includes('gl0') && /Cantiere/.test(s.a))), null, { timeout: 8000 });
+  const st = await page.evaluate(() => { const g = regali.get('2095').giri.find(g => g.tappe.some(s => s.ids.includes('gl0'))); return { ok: g.legs.length === g.tappe.length + 1, sede: g.tappe.some(s => s.ids.includes('gl0') && /Sede/.test(s.a)) }; });
+  expect(st.ok && !st.sede, 'tappa non spostata in cantiere: ' + JSON.stringify(st));
+  await page.evaluate(() => Promise.all(['gl0', 'gl1'].map(id => db.collection('contacts').doc(id).delete()).concat([db.collection('projects').doc('pgl').delete()], window.__fake.docs('sopralluoghi').filter(s => s.giroRegali).map(s => db.collection('sopralluoghi').doc(s.id).delete()))));
+  await page.evaluate(() => { giftTab = 'lista'; giftYear = null; giroPlace = null; });
+});
+
 await test('studi sul territorio: nome e cognome dal nome dello studio, per i vecchi con conferma', async () => {
   const nc = await page.evaluate(() => { const c = prosContact({ id: 'x', nome: 'Emanuela Casotti Architetto', telefono: '012 51893055' }, ''); const t = prosContact({ id: 'y', nome: 'X', titolareNome: 'Anna', titolareCognome: 'Neri', telefono: '011 1' }, ''); return [c.nome, c.cognome, c.azienda, t.nome, t.cognome]; });
   expect(nc.join('|') === 'Emanuela|Casotti|Emanuela Casotti Architetto|Anna|Neri', 'contatto nuovo: ' + nc.join('|'));

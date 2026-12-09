@@ -374,6 +374,9 @@ Campi principali:
   con i giri"; le spente restano fuori (`giroEligible`). Riquadro "Non nei giri" (tipologie spente o esclusi a mano) con "Aggiungi al
   giro di…" (`giroAddTo`: stessa tappa se stesso punto, percorso ricalcolato, `regali.dentroGiro` li tiene anche rifacendo i giri;
   "escludi dai giri" li toglie da dentroGiro).
+  **Luogo di consegna** (2026-12-09): "cambia indirizzo" sulla persona nel giro (`giroPlace`, `giroPlaceHtml`): sede, cantiere di una sua
+  commessa non persa (`projectPoint`) o altro indirizzo (geocodeSmart) -> `regali.luogo` {id: {a, lat, lng, tipo, pid}}; `giroSetPlace`
+  sposta la persona alla tappa di quel punto e ricalcola; `giroPoint`/`giroAddrOf` lo usano anche in `giroPlan` e `giroAddTo`.
 - **Cantieri segnalati** (Progetti -> "Cantieri segnalati (N)", `view='segnalati'`, blocco omonimo, 2026-10-29): lavori
   accennati dai clienti negli incontri, non ancora progetti, da non perdere. Collection `segnalazioni` (nei backup):
   {contactId (chi l'ha segnalato), il, titolo, via, citta, avvio e pronto 'YYYY-MM' (avvio del cantiere, progetto da

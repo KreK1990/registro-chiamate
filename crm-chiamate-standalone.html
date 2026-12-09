@@ -196,6 +196,8 @@ mark.hl{background:#fff176;color:#1a1a1a;border-radius:2px;padding:0 1px;}
 .giro-person.done .name-link{text-decoration:line-through;color:var(--muted);}
 .giro-move{width:auto;max-width:180px;}
 .giro-focus{outline:2px solid var(--accent);}
+.giro-place{margin:6px 0 4px;padding:8px;border:1px solid var(--border);background:var(--bg);}
+.giro-place select,.giro-place input{margin:4px 0 0;}
 .giro-pick-list{max-height:420px;overflow:auto;border:1px solid var(--border);padding:4px 8px;}
 .giro-pick-row{display:flex;gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--border);margin:0;font-weight:400;cursor:pointer;}
 .giro-pick-row input{width:auto;margin:0;}
@@ -6713,14 +6715,63 @@ function giroTipi(){ return { ordine: true, offerta: true, potenziali: true, ...
 function giroIn(){ return new Set(giftDoc().dentroGiro || []); }
 function giroEligible(x){ return !giroOut().has(x.c.id) && (giroTipi()[giroTipo(x)] || giroIn().has(x.c.id)); }
 function giroPending(list){ const cons = giftDoc().consegnati || {}, pl = giroPlanned(list); return giftList().inList.filter(x=>!cons[x.c.id] && !pl.has(x.c.id) && giroEligible(x)); }
+// Luogo di consegna (richiesta 2026-12-09: spesso il regalo si porta in cantiere, non in ufficio): `regali.luogo`
+// {contactId: {a, lat, lng, tipo 'cantiere'|'altro', pid?}}; senza luogo vale la sede (`contactPoint`, `giftAddr`).
+// "cambia indirizzo" sulla persona nel giro: sede, cantieri delle sue commesse non perse con indirizzo, o un altro
+// indirizzo; la persona passa alla tappa di quel punto (nuova o gia' nel giro) e il percorso si ricalcola.
+let giroPlace = null;
+function giroLuogo(id){ const l = (giftDoc().luogo || {})[id]; return l && l.lat != null ? l : null; }
+async function giroPoint(c){ const l = giroLuogo(c.id); return l ? { lat: l.lat, lng: l.lng } : contactPoint(c); }
+function giroAddrOf(c){ const l = giroLuogo(c.id); return l ? l.a : giftAddr(c); }
+function giroPlaceSites(id){ return projectsOfContact(id).filter(p=>!isLost(p) && projectGeoAddr(p).a); }
+function giroPlaceHtml(id){
+  const c = contacts.find(x=>x.id===id); if(!c) return '';
+  const l = giroLuogo(id), cur = l ? (l.pid ? 'p:'+l.pid : 'altro') : 'sede';
+  return `<div class="giro-place" data-giro-place-box="${id}">
+    <label>Dove consegnare il regalo a ${esc(fullName(c))}</label>
+    <select data-giro-place-sel>
+      <option value="sede" ${cur==='sede' ? 'selected' : ''}>Sede: ${esc(giftAddr(c) || 'indirizzo mancante')}</option>
+      ${giroPlaceSites(id).map(p=>`<option value="p:${p.id}" ${cur==='p:'+p.id ? 'selected' : ''}>Cantiere ${esc(projectTitle(p))}: ${esc(projectGeoAddr(p).a)}</option>`).join('')}
+      <option value="altro" ${cur==='altro' ? 'selected' : ''}>Un altro indirizzo…</option>
+    </select>
+    <input data-giro-place-txt placeholder="Via, numero civico, comune" value="${cur==='altro' ? esc(l.a) : ''}" style="${cur==='altro' ? '' : 'display:none;'}" autocomplete="off">
+    <div class="todo-actions" style="margin-top:6px;"><button class="btn small" data-giro-place-save>Salva</button><button class="btn secondary small" data-giro-place-cancel>Annulla</button><span class="fc-note" data-giro-place-msg></span></div>
+  </div>`;
+}
+async function giroSetPlace(id, choice, txt){
+  const c = contacts.find(x=>x.id===id); if(!c) return;
+  let rec = null, pt = null;
+  if(choice==='sede'){ pt = await contactPoint(c); if(!pt) throw new Error('non trovo l\'indirizzo della sede: completalo nella scheda'); }
+  else if(choice.startsWith('p:')){
+    const p = projects.find(x=>x.id===choice.slice(2)); if(!p) return;
+    pt = await projectPoint(p); if(!pt) throw new Error('non trovo l\'indirizzo del cantiere');
+    rec = { a: projectGeoAddr(p).a, lat: +pt.lat, lng: +pt.lng, tipo: 'cantiere', pid: p.id };
+  } else {
+    if(!txt) throw new Error('scrivi l\'indirizzo');
+    const r = await geocodeSmart(txt, '', tripPause); if(!r) throw new Error('indirizzo non trovato');
+    pt = r; rec = { a: txt, lat: +r.lat, lng: +r.lng, tipo: 'altro' };
+  }
+  const luogo = { ...(giftDoc().luogo || {}) }; if(rec) luogo[id] = rec; else delete luogo[id];
+  const a = rec ? rec.a : giftAddr(c), t = todayISO(), list = giroList(), changed = [], home = await homePoint();
+  const k = s=>(+s.lat).toFixed(4)+','+(+s.lng).toFixed(4), kp = k(pt);
+  for(const g of list.filter(g=>g.data >= t && g.tappe.some(s=>s.ids.includes(id)))){
+    g.tappe = g.tappe.map(s=>({ ...s, ids: s.ids.filter(x=>x!==id) })).filter(s=>s.ids.length);
+    const same = g.tappe.find(s=>k(s)===kp);
+    if(same) same.ids.push(id); else g.tappe.push({ ids: [id], lat: +pt.lat, lng: +pt.lng, a });
+    if(home) Object.assign(g, await giroRoute(home, g.tappe));
+    changed.push(g);
+  }
+  await giftSave({ luogo, giri: list.filter(g=>g.tappe.length) });
+  for(const g of changed) await giroSync(g);
+}
 async function giroAddTo(id, gid){
   const list = giroList(), g = list.find(x=>x.id===gid), c = contacts.find(x=>x.id===id);
   if(!g || !c) return;
-  const p = await contactPoint(c);
+  const p = await giroPoint(c);
   if(!p) throw new Error('non trovo la posizione di '+fullName(c)+': completa l\'indirizzo nella scheda');
   list.forEach(o=>{ o.tappe = o.tappe.map(s=>({ ...s, ids: s.ids.filter(x=>x!==id) })).filter(s=>s.ids.length); });
   const k = s=>(+s.lat).toFixed(4)+','+(+s.lng).toFixed(4), same = g.tappe.find(s=>k(s)===k(p));
-  if(same) same.ids.push(id); else g.tappe.push({ ids: [id], lat: +p.lat, lng: +p.lng, a: giftAddr(c) });
+  if(same) same.ids.push(id); else g.tappe.push({ ids: [id], lat: +p.lat, lng: +p.lng, a: giroAddrOf(c) });
   const home = await homePoint(); if(home) Object.assign(g, await giroRoute(home, g.tappe));
   const out = giroOut(); out.delete(id); const inn = giroIn(); inn.add(id);
   await giftSave({ giri: list.filter(o=>o.tappe.length), fuoriGiro: [...out], dentroGiro: [...inn] });
@@ -6799,10 +6850,10 @@ async function giroPlan(replace){
     const stops = new Map(), missing = [];
     for(let i = 0; i < todo.length; i++){
       const el = document.getElementById('giroBusy'); if(el) el.textContent = `Cerco le posizioni (${i+1} di ${todo.length})…`;
-      const c = todo[i].c, g = await contactPoint(c);
+      const c = todo[i].c, g = await giroPoint(c);
       if(!g){ missing.push(c); continue; }
       const k = (+g.lat).toFixed(4)+','+(+g.lng).toFixed(4);
-      const s = stops.get(k) || { ids: [], lat: +g.lat, lng: +g.lng, a: giftAddr(c) };
+      const s = stops.get(k) || { ids: [], lat: +g.lat, lng: +g.lng, a: giroAddrOf(c) };
       s.ids.push(c.id); stops.set(k, s);
     }
     let list = [...stops.values()];
@@ -6853,7 +6904,7 @@ function giroCardHtml(g, x){
       <div class="giro-who">
         <a href="${mapsUrl({ via: s.a, geo: { lat: s.lat, lng: s.lng, manual: true, a: s.a } })}" target="_blank" rel="noopener" class="addr-link">${esc(s.a || 'posizione sulla mappa')} · Vedi su Maps</a>
         ${s.ids.map(id=>{ const r = byQ[id], c = (r && r.c) || contacts.find(y=>y.id===id); if(!c) return '';
-          return `<div class="giro-person ${cons[id] ? 'done' : ''}"><label><input type="checkbox" data-gift-done="${id}" ${cons[id] ? 'checked' : ''}> <span class="name-link" data-contact-open="${id}">${esc(fullName(c))}</span></label>${c.azienda ? ` <span class="fc-note">${esc(c.azienda)}</span>` : ''}${r ? ` <span class="fc-note">· ${[r.qta.cesta ? r.qta.cesta+(r.qta.cesta===1 ? ' cesta' : ' ceste') : '', r.qta.vino ? r.qta.vino+(r.qta.vino===1 ? ' bottiglia' : ' bottiglie') : ''].filter(Boolean).join(' + ')}</span>` : ''}${cons[id] ? ` <span class="fc-note">consegnato il ${fmtDate(cons[id])}</span>` : ` <button type="button" class="net-focus-btn" data-giro-out="${id}" title="Il regalo lo consegni in un altro modo">escludi dai giri</button>`}<div>${phoneLinks(c, 'font-size:12.5px;')}</div></div>`; }).join('')}
+          return `<div class="giro-person ${cons[id] ? 'done' : ''}"><label><input type="checkbox" data-gift-done="${id}" ${cons[id] ? 'checked' : ''}> <span class="name-link" data-contact-open="${id}">${esc(fullName(c))}</span></label>${c.azienda ? ` <span class="fc-note">${esc(c.azienda)}</span>` : ''}${r ? ` <span class="fc-note">· ${[r.qta.cesta ? r.qta.cesta+(r.qta.cesta===1 ? ' cesta' : ' ceste') : '', r.qta.vino ? r.qta.vino+(r.qta.vino===1 ? ' bottiglia' : ' bottiglie') : ''].filter(Boolean).join(' + ')}</span>` : ''}${cons[id] ? ` <span class="fc-note">consegnato il ${fmtDate(cons[id])}</span>` : ` <button type="button" class="net-focus-btn" data-giro-place="${id}" title="Sede, cantiere o un altro indirizzo">cambia indirizzo</button> <button type="button" class="net-focus-btn" data-giro-out="${id}" title="Il regalo lo consegni in un altro modo">escludi dai giri</button>`}${giroLuogo(id) ? `<div class="fc-note">consegna ${giroLuogo(id).tipo==='cantiere' ? 'in cantiere' : 'a un altro indirizzo'} invece che in sede</div>` : ''}<div>${phoneLinks(c, 'font-size:12.5px;')}</div>${giroPlace===id ? giroPlaceHtml(id) : ''}</div>`; }).join('')}
       </div>
       <select class="giro-move" data-giro-move="${i}" aria-label="Sposta la tappa"><option value="">Sposta…</option>${others.map(o=>`<option value="${o.id}">nel giro di ${esc(giroDayLabel(o.data))}</option>`).join('')}<option value="-">Togli dal giro</option></select>
     </li>`).join('')}</ol>
@@ -6908,7 +6959,7 @@ function giroView(){
     ${past.length ? `<details class="card"><summary><strong>Giri fatti (${past.length})</strong></summary>${past.map(g=>giroCardHtml(g, { byQ })).join('')}</details>` : ''}`;
 }
 document.addEventListener('click', async e=>{
-  const t = e.target.closest && e.target.closest('[data-gift-tab],#giroPlanBtn,[data-giro-reroute],[data-giro-del],[data-giro-del-yes],[data-giro-del-no],[data-giro-redo],[data-giro-redo-yes],[data-giro-redo-no],[data-giro-pick],[data-giro-pick-all],[data-giro-pick-save],[data-giro-pick-cancel],[data-giro-out]');
+  const t = e.target.closest && e.target.closest('[data-giro-place],[data-giro-place-cancel],[data-giro-place-save],[data-gift-tab],#giroPlanBtn,[data-giro-reroute],[data-giro-del],[data-giro-del-yes],[data-giro-del-no],[data-giro-redo],[data-giro-redo-yes],[data-giro-redo-no],[data-giro-pick],[data-giro-pick-all],[data-giro-pick-save],[data-giro-pick-cancel],[data-giro-out]');
   if(!t || view!=='regali') return;
   const fail = err=>alert('Non salvato: '+(err.message || err.code || err));
   if(t.dataset.giftTab){ giftTab = t.dataset.giftTab; giroMsg = ''; giroPick = null; giroRedo = false; renderMain(); return; }
@@ -6927,6 +6978,15 @@ document.addEventListener('click', async e=>{
     try{ await giftSave({ fuoriGiro: [...out] }); await giroWaitOut(out); }catch(err){ return fail(err); }
     return giroPlan(true);
   }
+  if(t.matches('[data-giro-place]')){ giroPlace = t.dataset.giroPlace; renderMain(); return; }
+  if(t.matches('[data-giro-place-cancel]')){ giroPlace = null; renderMain(); return; }
+  if(t.matches('[data-giro-place-save]')){
+    const box = t.closest('[data-giro-place-box]'), msg = box.querySelector('[data-giro-place-msg]');
+    t.disabled = true; msg.textContent = 'Cerco l\'indirizzo e ricalcolo il giro…';
+    try{ await giroSetPlace(box.dataset.giroPlaceBox, box.querySelector('[data-giro-place-sel]').value, box.querySelector('[data-giro-place-txt]').value.trim()); giroPlace = null; renderMain(); }
+    catch(err){ t.disabled = false; msg.textContent = 'Non salvato: '+(err.message || err); }
+    return;
+  }
   if(t.matches('[data-giro-out]')){ t.disabled = true; try{ await giroExclude(t.dataset.giroOut); }catch(err){ fail(err); } renderMain(); return; }
   const id = t.closest('[data-giro]') && t.closest('[data-giro]').dataset.giro;
   if(t.matches('[data-giro-del]')){ giroDel = id; renderMain(); return; }
@@ -6942,6 +7002,7 @@ document.addEventListener('change', async e=>{
   const el = e.target;
   if(view!=='regali' || !el.closest || !el.closest('.giro-cfg, [data-giro], .giro-not')) return;
   const fail = err=>alert('Non salvato: '+(err.message || err.code || err));
+  if(el.matches('[data-giro-place-sel]')){ const i = el.closest('[data-giro-place-box]').querySelector('[data-giro-place-txt]'); i.style.display = el.value==='altro' ? '' : 'none'; if(el.value==='altro') i.focus(); return; }
   if(el.dataset.giroTipo){ return giftSave({ giriCfg: { ...giroCfg(), tipi: { ...giroTipi(), [el.dataset.giroTipo]: el.checked } } }).catch(fail); }
   if(el.dataset.giroAdd && el.value){
     el.disabled = true; giroNotOpen = true;
