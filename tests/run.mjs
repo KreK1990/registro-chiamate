@@ -2106,7 +2106,7 @@ const ctnTxt = page => page.evaluate(() => document.getElementById('ctnRoot').in
 await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', async () => {
   const r = await page.evaluate(() => {
     const f = (mese, lordo = 2002, enasarco = 170, bollo = 2) => ({ id: mese, lordo, enasarco, bollo, netto: round2(lordo - enasarco) });
-    const st = (o = {}) => ({ imp: { ...CTN_DEF }, contenitori: [...CTN_BASE, { id: 'x', nome: 'X', tipo: 'fisso', importo: 50, saldoIniziale: 0 }], casa: { anni: [], totali: {}, voci: [], modifiche: {} }, mesi: [], scadenze: [], movimenti: [], versato: {}, ...o });
+    const st = (o = {}) => ({ imp: { ...CTN_DEF }, contenitori: [...CTN_BASE, { id: 'x', nome: 'X', tipo: 'fisso', importo: 50, saldoIniziale: 0 }], casa: { anni: [], totali: {}, voci: [], modifiche: {} }, mesi: [], scadenze: [], movimenti: [], versato: {}, incassi: {}, ...o });
     const mese = (m, o = {}) => ({ mese: m, fatture: [f(m)], ...o }), q = (s, k = 0) => Object.fromEntries(ctnCalc(s).mesi[k].righe.map(x => [x.c.id, x.quota]));
     const scad = (id, data, importo, contenitore = 'inps', o = {}) => ({ id, data, importo, contenitore, ...o });
     const rid = st(); rid.imp.riduzione = 35;
@@ -2127,6 +2127,12 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
       daStima: ctnImporto({ id: 's_saldo-tasse-2025', importo: null }, passaggio('2024-07')), aMano: ctnImporto({ id: 's_saldo-tasse-2025', importo: 5 }, passaggio('2024-07')),
       storico: (() => { const s = st({ mesi: [mese('2026-11'), mese('2026-12')] }); s.imp.inizio = '2026-12'; return ctnCalc(s).mesi.map(m => [m.storico, m.acc > 100]); })(),
       date: ctnScadenzeAnno('2027').map(s => s.data),
+      pross: (() => {
+        const cur = todayISO().slice(0, 7), fa = c => st({ mesi: [{ mese: cur, fatture: [{ ...f(cur), competenza: c }] }] }), s = fa(ymAdd(cur, -1)), p = ctnProssima(s);
+        const ok = p.competenza === cur && p.mese === ymAdd(cur, 1) && p.lordo === round2(fattTotal(cur) + 2) && ctnProssima(fa(cur)) === null;
+        s.incassi[cur] = cur; const p2 = ctnProssima(s), m = ctnCalc(s, [p2]).mesi;
+        return ok && p2.mese === cur && m.length === 1 && m[0].netto === round2(1832 + p2.netto);
+      })(),
     };
   });
   expect(r.fisso === 4611.64, 'INPS fisso 2026: ' + r.fisso);
@@ -2143,6 +2149,7 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.soloGs.ecc === 0 && r.soloGs['saldo-inps'] === 5788.63 && r.soloGs['acconto-inps'] === 1939.61, 'solo Gestione Separata: ' + JSON.stringify(r.soloGs));
   expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
   expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
+  expect(r.pross, 'prossima fattura da Fatturazione');
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
 });
 
@@ -2176,6 +2183,16 @@ await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura
   await page.waitForSelector('#ctnForm'); await page.click('#ctnForm [type=submit]');
   await page.waitForFunction(() => /già registrata/.test(document.getElementById('ctnErr').textContent));
   await page.click('[data-ctn=cancel]');
+  // prossima fattura (solo se il mese di oggi non e' gia' fatturato): incasso spostato allo stesso mese
+  if (await page.$('#ctnIncasso')) {
+    const comp = await page.getAttribute('#ctnIncasso', 'data-comp');
+    await page.selectOption('#ctnIncasso', comp);
+    await page.waitForFunction(c => (ctnState().incassi || {})[c] === c && ctnProssima(ctnState()).mese === c, comp);
+    if (comp === '2026-12') await page.waitForFunction(() => /Fattura prevista/.test(document.querySelector('.ctn-hero').innerText) && !document.querySelector('[data-ctn=close]'));
+    await page.waitForTimeout(400);
+    await page.selectOption('#ctnIncasso', await page.evaluate(c => ymAdd(c, 1), comp));
+    await page.waitForFunction(() => document.querySelector('[data-ctn=close]') && !/Fattura prevista/.test(document.querySelector('.ctn-hero').innerText));
+  }
   // nuovo contenitore, quota cambiata a mano e subito chiusura del mese
   await page.click('[data-ctn=newcont]');
   await page.fill('#ctnForm [name=nome]', 'Vacanze <b>'); await page.fill('#ctnForm [name=importo]', '50'); await page.click('#ctnForm [type=submit]');
@@ -2244,7 +2261,7 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await page.waitForSelector('[data-ctn=resetv]'); await page.click('[data-ctn=resetv]');
   await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 100);
   // previsione: auto + fisso + ordini confermati; con il forecast non può essere di meno
-  const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2(2 + (fattCfg().auto + fattCfg().fisso) * 0.915) }; });
+  const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2((2 + fattCfg().auto + fattCfg().fisso) * 0.915) }; });
   expect(pr.a.length === 6 && pr.a.every((m, i) => m.netto >= pr.netto - 0.01 && pr.b[i].netto >= m.netto - 0.01 && Math.abs(m.netto - m.acc - m.resta) < 0.011), 'previsione: ' + JSON.stringify(pr.a.map(m => [m.mese, m.netto, m.acc, m.resta])));
   // un modulo aperto non viene ridisegnato da un aggiornamento in arrivo
   await page.click('[data-ctn=newcont]'); await page.fill('#ctnForm [name=nome]', 'In corso');

@@ -325,6 +325,8 @@ Campi principali:
   serve per le scadenze (`ctnFabbisogno`). Enasarco gia' trattenuto dalla ditta. Case dal foglio Excel (`ctnReadSheet`:
   anni in riga 2, gruppo = riga con SOMMA in colonna B), divise per 12. "Chiudi il mese" fotografa le quote (`quote`):
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
+  **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
+  Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.
   **Versamenti dell'anno dopo** (`ctnAnno`, riquadro "Quanto verserai nel ..."): saldo e acconti stimati dalle fatture
   dell'anno (piu' quelle attese se l'anno e' in corso), per cassa: l'imposta scala i contributi pagati nell'anno
   (`versato[anno]` + scadenze INPS dell'anno) e l'Enasarco. `imp.commDal` = mese di iscrizione ai Commercianti: prima si va

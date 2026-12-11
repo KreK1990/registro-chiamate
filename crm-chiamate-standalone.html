@@ -6483,7 +6483,8 @@ function bindFatt(main){
 // Spenta per tutti: si accende in Impostazioni (settings.contenitori.attivo). Niente importi in Oggi.
 // Il repository e' pubblico: nomi, spese e redditi SOLO in Firestore, mai qui.
 // Collection `contenitori` (nei backup), un documento per cosa, distinti da `tipo`:
-// - 'config' {imp (CTN_DEF), versato {anno: {contributi, accInps, accTasse, crediti}}, contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
+// - 'config' {imp (CTN_DEF), versato {anno: {contributi, accInps, accTasse, crediti}},
+//   incassi {mese di competenza: mese di incasso}, contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
 //   casa {anni, totali, voci [{gruppo, voce, importi{anno}}], modifiche {chiave: euro}, lettoIl}}
 // - 'm_YYYY-MM' tipo 'mese' {mese (di incasso), fatture [{id, numero, data, competenza, lordo, enasarco, bollo, netto}],
 //   confermato, quote {contenitore: euro} (fotografia alla chiusura), modifiche {contenitore: euro}}
@@ -6518,11 +6519,11 @@ async function ctnWrite(id, data){
 async function ctnDel(id){ ctnDocs.delete(id); await db.collection('contenitori').doc(id).delete(); }
 function ctnState(){
   const c = ctnDocs.get('config') || {}, of = t=>[...ctnDocs].filter(([, d])=>d.tipo===t).map(([id, d])=>({ ...d, id }));
-  return { imp: { ...CTN_DEF, ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {},
+  return { imp: { ...CTN_DEF, ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
     casa: { anni: [], totali: {}, voci: [], modifiche: {}, ...(c.casa || {}) },
     mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)) };
 }
-function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, ...patch }); }
+function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, incassi: s.incassi, ...patch }); }
 
 // --- Calcoli (funzioni pure) ---
 const ctnIdx = d=>Number(d.slice(0,4)) * 12 + Number(d.slice(5,7));
@@ -6653,15 +6654,27 @@ function ctnAtteso(comp, inc){
   const cur = todayISO().slice(0,7), c = fattCfg(), e = inc.get(comp) || { arrivo: 0, fc: 0 };
   return round2((comp <= cur ? fattTotal(comp) : c.auto + c.fisso) + (comp >= cur ? e.arrivo + (ctnConFc ? e.fc : 0) : 0));
 }
-// Fatture attese dei prossimi `n` mesi dopo l'ultima registrata.
+// La prossima fattura da emettere e' del mese dopo l'ultimo gia' fatturato; di norma si incassa il mese seguente
+// (`incassi` se l'utente ha scelto diversamente: per le tasse conta l'anno dell'incasso).
+function ctnProssimoMese(st){
+  const min = ymAdd(todayISO().slice(0,7), -1), ult = st.mesi.flatMap(m=>(m.fatture || []).map(f=>f.competenza || ymAdd(m.mese, -1))).sort().pop();
+  const dopo = ult ? ymAdd(ult, 1) : min;
+  return dopo > min ? dopo : min;
+}
+function ctnFattAttesa(st, competenza, imponibile){
+  const lordo = round2(imponibile + CTN_BOLLO), enasarco = round2(lordo * st.imp.enasarco / 100);
+  return { mese: st.incassi[competenza] || ymAdd(competenza, 1), competenza, lordo, enasarco, bollo: CTN_BOLLO, netto: round2(lordo - enasarco), prevista: true };
+}
+// Fatture attese dei prossimi `n` mesi.
 function ctnAttese(st, n){
-  const cur = todayISO().slice(0,7), reg = st.mesi.map(m=>m.mese).sort().pop(), inc = fattIncoming();
-  const first = reg && reg >= cur ? ymAdd(reg, 1) : cur, out = [];
-  for(let k = 0; k < n; k++){
-    const mese = ymAdd(first, k), competenza = ymAdd(mese, -1), imponibile = ctnAtteso(competenza, inc), lordo = round2(imponibile + CTN_BOLLO), enasarco = round2(imponibile * st.imp.enasarco / 100);
-    out.push({ mese, competenza, lordo, enasarco, bollo: CTN_BOLLO, netto: round2(lordo - enasarco), prevista: true });
-  }
+  const first = ctnProssimoMese(st), inc = fattIncoming(), out = [];
+  for(let k = 0; k < n; k++){ const c = ymAdd(first, k); out.push(ctnFattAttesa(st, c, st.incassi[c]===c ? fattTotal(c) : ctnAtteso(c, inc))); }   // incassata nel mese stesso: conta solo il gia' consegnato
   return out;
+}
+// Prossima fattura con il totale che risulta adesso in Consegne -> Fatturazione (null se il mese non e' iniziato).
+function ctnProssima(st){
+  const c = ctnProssimoMese(st);
+  return st.mesi.length && c <= todayISO().slice(0,7) ? ctnFattAttesa(st, c, fattTotal(c)) : null;
 }
 const ctnPrevisione = st=>ctnCalc(st, ctnAttese(st, CTN_MESI_PREV)).mesi.filter(m=>m.prevista);
 // Confronto della fattura con il totale calcolato in Consegne -> Fatturazione per il mese di competenza.
@@ -6798,7 +6811,8 @@ function ctnFormHtml(st){
     <div class="field-row">${ctnMoney('accTasse', 'Acconti di imposta sostitutiva', v.accTasse)}${ctnMoney('crediti', 'Crediti da scalare (es. acconti IRPEF)', v.crediti)}</div>`);
 }
 function ctnView(){
-  const st = ctnState(), q = ctnCalc(st), storici = q.mesi.filter(x=>x.storico);
+  const st = ctnState(), pross = ctnProssima(st), insieme = pross && st.mesi.some(x=>x.mese===pross.mese && x.mese >= st.imp.inizio);
+  const q = ctnCalc(st, insieme ? [pross] : []), storici = q.mesi.filter(x=>x.storico);
   q.mesi = q.mesi.filter(x=>!x.storico);
   const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
@@ -6808,6 +6822,7 @@ function ctnView(){
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
     ${top ? form : ''}
     ${m ? ctnMeseHtml(q, m) : ''}
+    ${pross ? ctnProssHtml(st, pross, insieme) : ''}
     ${ctnBoxesHtml(st, q, m)}
     ${!top ? form : ''}
     ${ctnVersHtml(st)}
@@ -6824,13 +6839,30 @@ function ctnMeseHtml(q, m){
   <div class="ctn-hero">
     <div class="ctn-resta ${sotto ? 'sotto' : ''}"><div>${monthLabel(m.mese).replace(/^./, s=>s.toUpperCase())}: ${sotto ? 'ti mancano' : 'ti resta pulito'}</div><strong>${fmtEuro(Math.abs(m.resta))}</strong>
       <div>${sotto ? 'Il netto non copre tutti i contenitori.' : 'dopo aver riempito tutti i contenitori'}</div>
-      ${m.chiuso ? ctnBtn('reopen', 'Riapri il mese', m.mese) : ctnBtn('close', 'Ho accantonato, chiudi il mese', m.mese)}</div>
-    <div class="ctn-conto">${m.fatt.map(f=>{ const k = ctnConfronto(f); return `<div><span>${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}${k ? `<small class="${k.ok ? '' : 'pdf-warn'}">${k.ok ? `come in Fatturazione di ${monthLabel(f.competenza)}` : `in Fatturazione ${monthLabel(f.competenza)} vale ${fmtEuro(k.atteso)}: ${fmtEuro(Math.abs(k.diff))} in ${k.diff > 0 ? 'più' : 'meno'} qui`}</small>` : ''}</span><span>${fmtEuro(f.lordo)}</span></div>`; }).join('')}
+      ${m.chiuso ? ctnBtn('reopen', 'Riapri il mese', m.mese) : m.fatt.some(f=>f.prevista) ? '<div>Potrai chiudere il mese quando registri la fattura prevista.</div>' : ctnBtn('close', 'Ho accantonato, chiudi il mese', m.mese)}</div>
+    <div class="ctn-conto">${m.fatt.map(f=>{ const k = f.prevista ? null : ctnConfronto(f); if(f.prevista) return `<div><span>Fattura prevista<small>compenso di ${monthLabel(f.competenza)}, da Fatturazione</small></span><span>${fmtEuro(f.lordo)}</span></div>`;
+      return `<div><span>${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}${f.competenza ? `<small>compenso di ${monthLabel(f.competenza)}</small>` : ''}${k ? `<small class="${k.ok ? '' : 'pdf-warn'}">${k.ok ? `come in Fatturazione di ${monthLabel(f.competenza)}` : `in Fatturazione ${monthLabel(f.competenza)} vale ${fmtEuro(k.atteso)}: ${fmtEuro(Math.abs(k.diff))} in ${k.diff > 0 ? 'più' : 'meno'} qui`}</small>` : ''}</span><span>${fmtEuro(f.lordo)}</span></div>`; }).join('')}
       <div><span>Enasarco, già trattenuto dalla ditta</span><span>−${fmtEuro(m.enasarco)}</span></div>
       <div class="tot"><span>Arriva sul conto</span><span>${fmtEuro(m.netto)}</span></div>
       <div><span>Da mettere nei contenitori</span><span>−${fmtEuro(m.acc)}</span></div>
       <div class="tot"><span>Pulito</span><span>${fmtEuro(m.resta)}</span></div></div>
   </div>`;
+}
+function ctnProssHtml(st, p, insieme){
+  const c = p.competenza, rows = fattRows(c), voci = fattVoci(c), arrivo = c >= todayISO().slice(0,7) ? round2((fattIncoming().get(c) || { arrivo: 0 }).arrivo) : 0;
+  const m = insieme ? null : ctnCalc(st, [p]).mesi.find(x=>x.mese===p.mese), opt = [c, ymAdd(c, 1)];
+  const r = (a, b, cls = '')=>`<div class="${cls}"><span>${a}</span><span>${b}</span></div>`;
+  return `<div class="card"><div class="ctn-head"><h3>Prossima fattura: compenso di ${monthLabel(c)}</h3>
+      <label class="ctn-check">La incasso a <select id="ctnIncasso" data-comp="${c}" style="width:auto;padding:4px 8px;">${opt.map(x=>`<option value="${x}" ${x===p.mese ? 'selected' : ''}>${monthLabel(x)}</option>`).join('')}</select></label></div>
+    <div class="ctn-conto" style="padding:0;">
+      ${rows.map(x=>r(`Provvigione ${esc(x.nome || x.codice)}`, fmtEuro(x.fee))).join('') || r('Provvigioni: nessuna consegna segnata finora', fmtEuro(0))}
+      ${r('Auto, compenso fisso e altre voci', fmtEuro(round2(voci.reduce((s,v)=>s+(Number(v.importo) || 0), 0))))}
+      ${r('Marca da bollo', fmtEuro(p.bollo))}
+      ${r('Enasarco', '−'+fmtEuro(p.enasarco))}
+      ${r('Arriverà sul conto', fmtEuro(p.netto), 'tot')}
+      ${m ? r('Da mettere nei contenitori', '−'+fmtEuro(m.acc))+r('Pulito', fmtEuro(m.resta), 'tot') : ''}</div>
+    <div class="fc-note" style="margin:6px 0;">${insieme ? `È già contata nel mese di ${monthLabel(p.mese)} qui sopra. ` : ''}${arrivo ? `Se entro fine mese consegni anche gli ordini previsti, sono altri ${fmtEuro(arrivo)} lordi. ` : ''}${c.slice(5)==='12' ? `Per le tasse conta quando ricevi i soldi: entro il 31 dicembre vale per il ${c.slice(0,4)}, dopo per il ${+c.slice(0,4) + 1}.` : ''}</div>
+    ${ctnLink('fatturazione', 'Apri in Fatturazione', c)}</div>`;
 }
 function ctnBoxesHtml(st, q, m){
   const box = c=>{ const r = m && m.righe.find(x=>x.c.id===c.id);
@@ -6986,6 +7018,7 @@ const ctnAct = {
   resetq: async id=>{ const d = ctnDocs.get('m_'+ctnMese), mod = { ...(d.modifiche || {}) }; delete mod[id]; await ctnWrite('m_'+ctnMese, { ...d, modifiche: mod }); },
   resetv: async k=>{ const c = ctnState().casa, mod = { ...c.modifiche }; delete mod[k]; await ctnSaveCfg({ casa: { ...c, modifiche: mod } }); },
   delmov: id=>ctnDel(id),
+  fatturazione: c=>{ view = 'deliveries'; delTab = 'fatt'; fattMese = c; tableDetailCallId = null; setActiveTab('navDeliveries'); },
   cancel: ()=>{ ctnNext(); return true; },
 };
 async function ctnRun(act, id){
@@ -7011,6 +7044,7 @@ function bindCtn(main){
     try{
       if(t.id==='ctnMese'){ ctnMese = t.value; t.blur(); renderMain(); }
       else if(t.id==='ctnAnnoVers'){ ctnAnnoVers = t.value; t.blur(); renderMain(); }
+      else if(t.id==='ctnIncasso'){ t.blur(); await ctnSaveCfg({ incassi: { ...ctnState().incassi, [ds.comp]: t.value } }); ctnRefresh(); }
       else if(t.id==='ctnFc'){ ctnConFc = t.checked; renderMain(); }
       else if(t.id==='ctnAnno'){ t.blur(); await ctnSaveCfg({ imp: { ...ctnState().imp, annoCasa: t.value } }); ctnRefresh(); }
       else if(ds.ctnQuota){ const v = num(), d = ctnDocs.get('m_'+ctnMese); await ctnWrite('m_'+ctnMese, { ...d, modifiche: { ...(d.modifiche || {}), [ds.ctnQuota]: v } }); ctnRefresh(); }
