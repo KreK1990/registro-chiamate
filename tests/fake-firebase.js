@@ -9,6 +9,8 @@
   let autoId = 0;
   const clone = v=>v==null ? v : JSON.parse(JSON.stringify(v));
   const later = fn=>setTimeout(fn, 0);
+  // __fake.ackDelay (ms): come Firestore vero, lo snapshot locale arriva prima della conferma del server
+  const ack = ()=>{ const ms = window.__fake && window.__fake.ackDelay; return ms ? new Promise(r=>setTimeout(r, ms)) : undefined; };
   const parent = p=>p.split('/').slice(0, -1).join('/');
   function collDocs(cpath){
     const out = [];
@@ -26,9 +28,9 @@
       id: path.split('/').pop(), path,
       collection: name=>collRef(path+'/'+name),
       get: async()=>{ const d = store.get(path); return { id: path.split('/').pop(), exists: !!d, data: ()=>clone(d) }; },
-      set: async(data, opt)=>{ write(path, opt && opt.merge ? { ...(store.get(path)||{}), ...clone(data) } : clone(data)); },
-      update: async(data)=>{ if(!store.has(path)) throw Object.assign(new Error('not-found'), { code:'not-found' }); write(path, { ...store.get(path), ...clone(data) }); },
-      delete: async()=>{ write(path, undefined); },
+      set: async(data, opt)=>{ write(path, opt && opt.merge ? { ...(store.get(path)||{}), ...clone(data) } : clone(data)); const w = ack(); if(w) await w; },
+      update: async(data)=>{ if(!store.has(path)) throw Object.assign(new Error('not-found'), { code:'not-found' }); write(path, { ...store.get(path), ...clone(data) }); const w = ack(); if(w) await w; },
+      delete: async()=>{ write(path, undefined); const w = ack(); if(w) await w; },
       onSnapshot: cb=>{ later(()=>{ const d = store.get(path); cb({ id: path.split('/').pop(), exists: !!d, data: ()=>clone(d) }); }); return ()=>{}; }
     };
   }

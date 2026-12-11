@@ -420,10 +420,13 @@ await test('telefono: nessuna pagina piu\' larga dello schermo', async () => {
     await show_(page, v, extra || '');
     await settle(page);
     if (v === 'rete') await page.waitForFunction(() => !document.getElementById('reteGraph') || document.querySelector('#reteGraph canvas'), null, { timeout: 20000 }).catch(() => {});   // la mappa della rete si disegna dopo aver caricato d3
+    if (v === 'map') await page.waitForSelector('#mapBox .leaflet-tile', { state: 'attached', timeout: 15000 }).catch(() => {});   // con i riquadri, non a caso prima o dopo che compaiano
     const w = await page.evaluate(() => {
       const vw = document.documentElement.clientWidth, out = [];
       document.querySelectorAll('#main *').forEach(el => {
         const r = el.getBoundingClientRect();
+        const map = el.closest('.leaflet-container');   // i riquadri della mappa sporgono per natura: li taglia il suo contenitore (che resta controllato)
+        if (map && map !== el && getComputedStyle(map).overflowX === 'hidden') return;
         if (r.width && r.right > vw + 1 && !el.closest('.table-wrap, .map-embed, .plan-scroll, [style*="overflow"]')) out.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : ''} (destra ${Math.round(r.right)} > ${vw})`);
       });
       return out.slice(0, 3);
@@ -654,6 +657,8 @@ await test('fasi: in attesa di Michael, file allegato alla fase dalla timeline e
   expect(await page.$('#waitingCard:not([open])'), 'senza commesse in attesa il riquadro deve restare chiuso');
   await show_(page, 'projectDetail', "selectedProjectId='p4'");
   expect((await page.textContent('#main .timeline')).includes('proposta-tecnica.pdf'), 'il file non compare sotto la fase');
+  // anche se si e' appena spostato un impegno nell'agenda di un altro modulo (il suo blocco dei ridisegni non vale qui)
+  expect(await page.evaluate(() => { plannerHold = Date.now() + 5000; return !!plannerHoldBox && !plannerHoldBox.isConnected; }), 'manca il blocco dell\'agenda spostata nel test dei sopralluoghi');
   [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#main [data-phase-attach="p4|offertaEconomica"]')]);
   await fc.setFiles(file('offerta.pdf'));
   await page.waitForFunction(() => (window.__fake.docs('projects').find(p => p.id === 'p4').fasi || {}).offertaEconomica, null, { timeout: 15000 }).catch(async e => { throw new Error('passo 2 (offerta): ' + JSON.stringify(await page.evaluate(() => ({ p4: window.__fake.docs('projects').find(p => p.id === 'p4'), notice: document.getElementById('noticeBar').innerText, view })))); });
@@ -747,8 +752,11 @@ await test('mail di presentazione: firma richiesta, poi Outlook con destinatario
   await show_(page, 'detail', "selectedId='c1'");
   await page.waitForFunction(() => /Mail[\s\S]*presentazione/i.test(document.querySelector('.last-card').innerText));
   // registrata per sbaglio: si toglie
-  await page.click('.last-mails summary');
-  await page.click('.last-mails [data-mail-del]');
+  // un aggiornamento in tempo reale in quel momento richiude l'elenco: si riapre
+  for (let n = 0; n < 3 && !(await page.$('.last-mails [data-mail-del-yes]')); n++) {
+    if (!(await page.$('.last-mails[open]'))) await page.click('.last-mails summary');
+    await page.click('.last-mails [data-mail-del]', { timeout: 3000 }).catch(() => {});
+  }
   await page.click('.last-mails [data-mail-del-yes]');
   await page.waitForFunction(() => !window.__fake.docs('calls').some(m => m.contactId === 'c1' && m.tipo === 'mail'));
 });
@@ -1962,14 +1970,24 @@ await test('cantieri segnalati: nuovo dal cliente, ricontatto in Oggi, sentito, 
   await page.waitForFunction(() => window.__fake.docs('segnalazioni').some(d => d.contactId === 'c4'));
   const nid = await page.evaluate(() => window.__fake.docs('segnalazioni').find(d => d.contactId === 'c4').id);
   expect((await seg(nid)).ricontattaIl === pronto + '-01' && (await seg(nid)).stato === 'aperta' && !!(await seg(nid)).incontroId, 'salvato male: ' + JSON.stringify(await seg(nid)));
-  // dalla registrazione dell'incontro
+  // dalla registrazione dell'incontro: quello che si scrive resta anche se, con il fuoco fuori dai campi, arriva un
+  // aggiornamento da un altro dispositivo o finisce il ricalcolo di un giro dei regali lanciato da un'altra pagina
+  await show_(page, 'regali', "giftTab='giri'; window.__giroExclude = giroExclude; giroExclude = () => new Promise(r => { window.__giroFine = r; }); ");
+  await page.evaluate(() => { document.getElementById('main').insertAdjacentHTML('beforeend', '<button id="giroProva" data-giro-out="x">prova</button>'); document.getElementById('giroProva').click(); });
   await show_(page, 'detail', "selectedId='c3'; actPrefill=null; actFormFor='c3'; actFormType='incontro'");
   await page.click('[data-seg-meet-add="call"]');
   await page.fill('#callSegRows .sm-titolo', 'Capannone con uffici');
   await page.fill('#callSegRows .sm-citta', 'Rivoli');
   await page.fill('#callMeetNote', 'incontro in studio');
+  await page.evaluate(() => { document.activeElement.blur(); window.__giroFine(); giroExclude = window.__giroExclude; giftTab = 'lista'; window.__fake.put('contacts', 'altrodisp', { nome: 'Altro', cognome: 'Dispositivo' }); });
+  await page.waitForFunction(() => contacts.some(c => c.id === 'altrodisp'));
+  await page.evaluate(() => { db.collection('contacts').doc('altrodisp').delete(); window.__fake.ackDelay = 60; });   // e il server conferma dopo, come Firestore vero
+  await page.waitForFunction(() => !contacts.some(c => c.id === 'altrodisp'));
+  expect(await page.inputValue('#callSegRows .sm-titolo').catch(() => null) === 'Capannone con uffici' && await page.inputValue('#callMeetNote') === 'incontro in studio', 'il modulo dell\'incontro si svuota mentre si scrive');
   await page.click('#saveCallBtn');
   await page.waitForFunction(() => window.__fake.docs('segnalazioni').some(d => d.titolo === 'Capannone con uffici' && d.contactId === 'c3' && d.incontroId));
+  await page.waitForFunction(() => view === 'detail' && !document.querySelector('#callSegRows .seg-meet-row'));   // salvato: modulo vuoto
+  await page.evaluate(() => { window.__fake.ackDelay = 0; });
   const fromMeet = await page.evaluate(() => window.__fake.docs('segnalazioni').find(d => d.titolo === 'Capannone con uffici'));
   expect(fromMeet.il === daysAgo(0) && fromMeet.ricontattaIl > daysAgo(-20) && (await page.evaluate(id => (window.__fake.docs('calls').find(k => k.id === id) || {}).tipo, fromMeet.incontroId)) === 'incontro', 'segnalazione dall\'incontro: ' + JSON.stringify(fromMeet));
   await show_(page, 'detail', `tableDetailCallId='${fromMeet.incontroId}'`);

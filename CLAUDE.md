@@ -496,7 +496,8 @@ Campi principali:
   events; sul telefono dopo una pressione di 350 ms, un trascinamento veloce resta scorrimento):
   "questo" cambia data/ora del modulo, un impegno fissato si sposta solo dopo "Sposta" nella
   `.plan-info` (aggiorna `calls.appuntamento` o `sopralluoghi.quando`, aggancio alla mezz'ora);
-  `plannerHold` blocca per 4 s i ridisegni automatici in `canAutoRender` per non svuotare il modulo.
+  `plannerHold` blocca per 4 s i ridisegni automatici in `canAutoRender` per non svuotare il modulo, ma solo finche'
+  quell'agenda (`plannerHoldBox`) e' nella pagina (2026-12-11: cambiando pagina restavano dati vecchi a video).
 - **Suggerisci quando** (blocco omonimo, `.trip-box data-trip="idData|idOra|esclusa|origine"`, sopra
   l'agenda nei moduli di sopralluogo e appuntamento): per i prossimi `TRIP_DAYS` (10) giorni
   lavorativi costruisce il giro casa -> impegni fissati -> casa e cerca dove ci stanno viaggio +
@@ -587,6 +588,11 @@ Campi principali:
   (riquadro Cestino) per `TRASH_DAYS` (30) giorni; poi `purgeTrash` (una volta per sessione) cancella i file.
 - **Nessun ridisegno mentre si scrive** (2026-10-14): `canAutoRender` blocca i ridisegni automatici in tutte le
   pagine quando il fuoco e' in un campo di testo/elenco di #main (prima solo Forecast, portale, Oggi).
+  2026-12-11: anche con "Registra un'attivita'" della scheda contatto gia' toccato (`#actFormCard[data-toccato]`, tolto da
+  `actFormRelease` al salvataggio): con il fuoco fuori dai campi il modulo si svuotava. In un salvataggio i campi si leggono
+  tutti PRIMA del primo `await` (Firestore manda lo snapshot locale prima della conferma: la pagina si ridisegna nel mezzo;
+  i cantieri segnalati andavano persi). Dopo un'attesa lunga mai `renderMain()` secco: prima si controlla di essere ancora
+  nella pagina di partenza (`giroRefresh`). Nei test `__fake.ackDelay` (ms) imita la conferma ritardata del server.
 - **Mai incontrati** (blocco omonimo, 2026-11-03, view `noMeet`, pulsante `#noMeetBtn` in Contatti): `neverMet()` =
   contatti accesi senza attivita' Incontro e senza `appuntamento` su nessuna chiamata. Filtri `nmFilter` (noPres =
   con email e senza mail di presentazione da `contactMails`; email; all) e ricerca `nmQ`. "Mail a tutti": gruppi da
