@@ -2127,6 +2127,10 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
       daStima: ctnImporto({ id: 's_saldo-tasse-2025', importo: null }, passaggio('2024-07')), aMano: ctnImporto({ id: 's_saldo-tasse-2025', importo: 5 }, passaggio('2024-07')),
       storico: (() => { const s = st({ mesi: [mese('2026-11'), mese('2026-12')] }); s.imp.inizio = '2026-12'; return ctnCalc(s).mesi.map(m => [m.storico, m.acc > 100]); })(),
       date: ctnScadenzeAnno('2027').map(s => s.data),
+      noleggio: (() => {
+        const a = { ...f('2026-12'), competenza: '2026-11', enasarco: 100 }, n = (o, imp = {}) => { const s = st({ mesi: [mese('2026-12', { fatture: o })] }); Object.assign(s.imp, { noleggio: 122 }, imp); const m = ctnCalc(s).mesi[0]; return [m.noleggio, round2(m.netto - m.noleggio - m.acc - m.resta)]; };
+        return [n([a]), n([a, { ...a }]), n([a, { ...a, competenza: '2026-12' }]), n([{ ...a, enasarco: 0 }]), n([a], { noleggio: 0 }), n([a], { inizio: '2027-01' })];
+      })(),
       pross: (() => {
         const cur = todayISO().slice(0, 7), fa = c => st({ mesi: [{ mese: cur, fatture: [{ ...f(cur), competenza: c }] }] }), s = fa(ymAdd(cur, -1)), p = ctnProssima(s);
         const ok = p.competenza === cur && p.mese === ymAdd(cur, 1) && p.lordo === round2(fattTotal(cur) + 2) && ctnProssima(fa(cur)) === null;
@@ -2150,6 +2154,7 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
   expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
   expect(r.pross, 'prossima fattura da Fatturazione');
+  expect(JSON.stringify(r.noleggio) === '[[122,0],[122,0],[244,0],[0,0],[0,0],[0,0]]', 'noleggio auto: ' + JSON.stringify(r.noleggio));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
 });
 
@@ -2261,8 +2266,8 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await page.waitForSelector('[data-ctn=resetv]'); await page.click('[data-ctn=resetv]');
   await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 100);
   // previsione: auto + fisso + ordini confermati; con il forecast non può essere di meno
-  const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2((2 + fattCfg().auto + fattCfg().fisso) * 0.915) }; });
-  expect(pr.a.length === 6 && pr.a.every((m, i) => m.netto >= pr.netto - 0.01 && pr.b[i].netto >= m.netto - 0.01 && Math.abs(m.netto - m.acc - m.resta) < 0.011), 'previsione: ' + JSON.stringify(pr.a.map(m => [m.mese, m.netto, m.acc, m.resta])));
+  const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2((2 + fattCfg().auto + fattCfg().fisso) * 0.915), noleggio: round2(fattCfg().auto * 1.22) }; });
+  expect(pr.a.length === 6 && pr.a.every((m, i) => m.netto >= pr.netto - 0.01 && pr.b[i].netto >= m.netto - 0.01 && m.noleggio === pr.noleggio && Math.abs(m.netto - m.noleggio - m.acc - m.resta) < 0.011), 'previsione: ' + JSON.stringify(pr.a.map(m => [m.mese, m.netto, m.acc, m.resta])));
   // un modulo aperto non viene ridisegnato da un aggiornamento in arrivo
   await page.click('[data-ctn=newcont]'); await page.fill('#ctnForm [name=nome]', 'In corso');
   await page.evaluate(() => { document.activeElement.blur(); window.__fake.put('contenitori', 'v_zz', { tipo: 'movimento', data: '2026-12-02', contenitore: 'inps', importo: 5, nota: '' }); });

@@ -327,6 +327,8 @@ Campi principali:
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
   **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
   Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.
+  **Noleggio auto** (`imp.noleggio`, IVA compresa, di base voce auto x 1,22, `ctnNoleggio`): la voce auto della fattura torna alla ditta con
+  l'IVA; si toglie dal pulito una volta per competenza, ma la voce resta nei compensi (tasse ed Enasarco si pagano).
   **Versamenti dell'anno dopo** (`ctnAnno`, riquadro "Quanto verserai nel ..."): saldo e acconti stimati dalle fatture
   dell'anno (piu' quelle attese se l'anno e' in corso), per cassa: l'imposta scala i contributi pagati nell'anno
   (`versato[anno]` + scadenze INPS dell'anno) e l'Enasarco. `imp.commDal` = mese di iscrizione ai Commercianti: prima si va

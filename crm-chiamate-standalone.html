@@ -6519,7 +6519,7 @@ async function ctnWrite(id, data){
 async function ctnDel(id){ ctnDocs.delete(id); await db.collection('contenitori').doc(id).delete(); }
 function ctnState(){
   const c = ctnDocs.get('config') || {}, of = t=>[...ctnDocs].filter(([, d])=>d.tipo===t).map(([id, d])=>({ ...d, id }));
-  return { imp: { ...CTN_DEF, ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
+  return { imp: { ...CTN_DEF, noleggio: round2(fattCfg().auto * 1.22), ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
     casa: { anni: [], totali: {}, voci: [], modifiche: {}, ...(c.casa || {}) },
     mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)) };
 }
@@ -6609,6 +6609,9 @@ function ctnSaldi(st){
   st.scadenze.filter(x=>x.pagata).forEach(x=>add(x.contenitore, -x.importo));
   return s;
 }
+// Noleggio dell'auto: la ditta lo fa fatturare come provvigione e lo rifattura con l'IVA (non scaricabile in
+// forfettario): se non scritto a mano, voce auto di Fatturazione + 22%. Si restituisce una volta per mese di competenza fatturato da agente (con Enasarco).
+function ctnNoleggio(fatt, i){ return round2(new Set(fatt.filter(f=>f.enasarco > 0).map(f=>f.competenza || f.mese)).size * i.noleggio); }
 // Il quadro completo; `extra` = fatture previste (non registrate), per la previsione dei mesi prossimi.
 function ctnCalc(st, extra = []){
   const ff = [...st.mesi.flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese }))), ...extra];
@@ -6629,8 +6632,9 @@ function ctnCalc(st, extra = []){
       if(!chiuso) run[c.id] += quota;
       return { c, quota, calc, motivo, mano: !chiuso && mano!=null };
     });
+    const noleggio = storico ? 0 : doc.confermato && doc.noleggio!=null ? doc.noleggio : ctnNoleggio(fatt, st.imp);
     const netto = tot('netto'), acc = round2(righe.reduce((s,r)=>s+r.quota, 0));
-    return { mese, chiuso, storico, fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, acc, resta: round2(netto - acc), prevista: fatt.every(f=>f.prevista) };
+    return { mese, chiuso, storico, fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, noleggio, acc, resta: round2(netto - noleggio - acc), prevista: fatt.every(f=>f.prevista) };
   });
   const disp = { ...saldi };
   const scadenze = st.scadenze.map(s=>{
@@ -6838,12 +6842,13 @@ function ctnMeseHtml(q, m){
   return `${q.mesi.length > 1 ? `<select id="ctnMese" style="width:auto;margin-bottom:10px;" aria-label="Mese">${q.mesi.slice().reverse().map(x=>`<option value="${x.mese}" ${x.mese===m.mese ? 'selected' : ''}>${monthLabel(x.mese)}${x.chiuso ? ' · chiuso' : ''}</option>`).join('')}</select>` : ''}
   <div class="ctn-hero">
     <div class="ctn-resta ${sotto ? 'sotto' : ''}"><div>${monthLabel(m.mese).replace(/^./, s=>s.toUpperCase())}: ${sotto ? 'ti mancano' : 'ti resta pulito'}</div><strong>${fmtEuro(Math.abs(m.resta))}</strong>
-      <div>${sotto ? 'Il netto non copre tutti i contenitori.' : 'dopo aver riempito tutti i contenitori'}</div>
+      <div>${sotto ? `Il netto non copre ${m.noleggio ? 'l\'auto e ' : ''}tutti i contenitori.` : `dopo ${m.noleggio ? 'l\'auto e ' : 'aver riempito '}tutti i contenitori`}</div>
       ${m.chiuso ? ctnBtn('reopen', 'Riapri il mese', m.mese) : m.fatt.some(f=>f.prevista) ? '<div>Potrai chiudere il mese quando registri la fattura prevista.</div>' : ctnBtn('close', 'Ho accantonato, chiudi il mese', m.mese)}</div>
     <div class="ctn-conto">${m.fatt.map(f=>{ const k = f.prevista ? null : ctnConfronto(f); if(f.prevista) return `<div><span>Fattura prevista<small>compenso di ${monthLabel(f.competenza)}, da Fatturazione</small></span><span>${fmtEuro(f.lordo)}</span></div>`;
       return `<div><span>${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}${f.competenza ? `<small>compenso di ${monthLabel(f.competenza)}</small>` : ''}${k ? `<small class="${k.ok ? '' : 'pdf-warn'}">${k.ok ? `come in Fatturazione di ${monthLabel(f.competenza)}` : `in Fatturazione ${monthLabel(f.competenza)} vale ${fmtEuro(k.atteso)}: ${fmtEuro(Math.abs(k.diff))} in ${k.diff > 0 ? 'più' : 'meno'} qui`}</small>` : ''}</span><span>${fmtEuro(f.lordo)}</span></div>`; }).join('')}
       <div><span>Enasarco, già trattenuto dalla ditta</span><span>−${fmtEuro(m.enasarco)}</span></div>
       <div class="tot"><span>Arriva sul conto</span><span>${fmtEuro(m.netto)}</span></div>
+      ${m.noleggio ? `<div><span>Noleggio auto, da restituire alla ditta</span><span>−${fmtEuro(m.noleggio)}</span></div>` : ''}
       <div><span>Da mettere nei contenitori</span><span>−${fmtEuro(m.acc)}</span></div>
       <div class="tot"><span>Pulito</span><span>${fmtEuro(m.resta)}</span></div></div>
   </div>`;
@@ -6860,7 +6865,7 @@ function ctnProssHtml(st, p, insieme){
       ${r('Marca da bollo', fmtEuro(p.bollo))}
       ${r('Enasarco', '−'+fmtEuro(p.enasarco))}
       ${r('Arriverà sul conto', fmtEuro(p.netto), 'tot')}
-      ${m ? r('Da mettere nei contenitori', '−'+fmtEuro(m.acc))+r('Pulito', fmtEuro(m.resta), 'tot') : ''}</div>
+      ${m ? (m.noleggio ? r('Noleggio auto, da restituire alla ditta', '−'+fmtEuro(m.noleggio)) : '')+r('Da mettere nei contenitori', '−'+fmtEuro(m.acc))+r('Pulito', fmtEuro(m.resta), 'tot') : ''}</div>
     <div class="fc-note" style="margin:6px 0;">${insieme ? `È già contata nel mese di ${monthLabel(p.mese)} qui sopra. ` : ''}${arrivo ? `Se entro fine mese consegni anche gli ordini previsti, sono altri ${fmtEuro(arrivo)} lordi. ` : ''}${c.slice(5)==='12' ? `Per le tasse conta quando ricevi i soldi: entro il 31 dicembre vale per il ${c.slice(0,4)}, dopo per il ${+c.slice(0,4) + 1}.` : ''}</div>
     ${ctnLink('fatturazione', 'Apri in Fatturazione', c)}</div>`;
 }
@@ -6920,9 +6925,9 @@ function ctnScadHtml(st, q){
 function ctnPrevHtml(st){
   const list = ctnPrevisione(st);
   return `<div class="card"><div class="ctn-head"><h3>Previsione dei prossimi mesi</h3><label class="ctn-check"><input type="checkbox" id="ctnFc" ${ctnConFc ? 'checked' : ''}> Conta anche il forecast</label></div>
-    <div class="ctn-prev fatt-th"><span>Incasso</span><span>Sul conto</span><span>Contenitori</span><span>Pulito</span></div>
-    ${list.map(m=>`<div class="ctn-prev"><span>${monthLabel(m.mese)}</span><span>${fmtEuro(m.netto)}</span><span>${fmtEuro(m.acc)}</span><strong class="${m.resta < 0 ? 'pdf-warn' : ''}">${fmtEuro(m.resta)}</strong></div>`).join('')}
-    <div class="fc-note" style="margin-top:6px;">Auto e compenso fisso più le provvigioni degli ordini confermati, incassati il mese dopo. ${ctnConFc ? 'Comprende le offerte aperte, pesate con la probabilità.' : 'Le offerte ancora aperte sono escluse.'}</div></div>`;
+    <div class="ctn-prev fatt-th"><span>Incasso</span><span>${st.imp.noleggio ? 'Tolta l\'auto' : 'Sul conto'}</span><span>Contenitori</span><span>Pulito</span></div>
+    ${list.map(m=>`<div class="ctn-prev"><span>${monthLabel(m.mese)}</span><span>${fmtEuro(round2(m.netto - m.noleggio))}</span><span>${fmtEuro(m.acc)}</span><strong class="${m.resta < 0 ? 'pdf-warn' : ''}">${fmtEuro(m.resta)}</strong></div>`).join('')}
+    <div class="fc-note" style="margin-top:6px;">Auto e compenso fisso più le provvigioni degli ordini confermati, incassati il mese dopo${st.imp.noleggio ? `, meno ${fmtEuro(st.imp.noleggio)} di noleggio da restituire` : ''}. ${ctnConFc ? 'Comprende le offerte aperte, pesate con la probabilità.' : 'Le offerte ancora aperte sono escluse.'}</div></div>`;
 }
 function ctnMovHtml(st){
   return st.movimenti.length ? `<details class="card" data-ctn-det="mov" ${ctnOpen.has('mov') ? 'open' : ''}><summary><strong>Soldi spesi e aggiunti (${st.movimenti.length})</strong></summary>
@@ -6943,6 +6948,7 @@ function ctnImpHtml(st){
     <div class="field-row">${inp('minimale', 'Reddito minimale INPS (€)')}${inp('aliqInps', 'Aliquota INPS (%)')}</div>
     <div class="field-row">${inp('coeff', 'Coefficiente di redditività (%)')}${inp('maternita', 'Quota maternità annua (€)')}</div>
     <div class="field-row">${inp('enasarco', 'Enasarco a tuo carico (%), per la previsione')}${inp('aliqGs', 'Aliquota INPS Gestione Separata (%)')}</div>
+    <div class="field-row">${inp('noleggio', 'Noleggio auto da restituire ogni mese (€, IVA compresa)')}</div>
     <div class="field-row">${mes('commDal', 'INPS Commercianti dal mese (vuoto = da sempre)')}${mes('inizio', 'Uso i contenitori dal mese')}</div>
     <div class="fc-note">Contributo INPS fisso: ${fmtEuro(round2(ctnInpsFisso(i)))} l'anno. Valori INPS del 2026: aggiornali a febbraio. I conti sono una stima, gli importi da versare li dà il commercialista.</div></details>`;
 }
@@ -7012,9 +7018,9 @@ const ctnAct = {
   addyear: async y=>{ for(const { id, ...s } of ctnScadenzeAnno(y)) if(s.data >= todayISO() && !ctnDocs.has(id)) await ctnWrite(id, s); },
   close: async mese=>{
     const m = ctnCalc(ctnState()).mesi.find(x=>x.mese===mese); if(!m) return;
-    await ctnWrite('m_'+mese, { ...ctnDocs.get('m_'+mese), quote: Object.fromEntries(m.righe.map(r=>[r.c.id, r.quota])), confermato: todayISO() });
+    await ctnWrite('m_'+mese, { ...ctnDocs.get('m_'+mese), quote: Object.fromEntries(m.righe.map(r=>[r.c.id, r.quota])), noleggio: m.noleggio, confermato: todayISO() });
   },
-  reopen: async mese=>{ const { quote, confermato, ...d } = ctnDocs.get('m_'+mese); await ctnWrite('m_'+mese, { ...d, modifiche: {} }); },
+  reopen: async mese=>{ const { quote, confermato, noleggio, ...d } = ctnDocs.get('m_'+mese); await ctnWrite('m_'+mese, { ...d, modifiche: {} }); },
   resetq: async id=>{ const d = ctnDocs.get('m_'+ctnMese), mod = { ...(d.modifiche || {}) }; delete mod[id]; await ctnWrite('m_'+ctnMese, { ...d, modifiche: mod }); },
   resetv: async k=>{ const c = ctnState().casa, mod = { ...c.modifiche }; delete mod[k]; await ctnSaveCfg({ casa: { ...c, modifiche: mod } }); },
   delmov: id=>ctnDel(id),
@@ -7051,7 +7057,7 @@ function bindCtn(main){
       else if(ds.ctnVoce){ const v = num(), c = ctnState().casa; await ctnSaveCfg({ casa: { ...c, modifiche: { ...c.modifiche, [ds.ctnVoce]: v } } }); ctnRefresh(); }
       else if(ds.ctnImp){
         if(t.type==='month'){ await ctnSaveCfg({ imp: { ...ctnState().imp, [ds.ctnImp]: t.value } }); ctnRefresh(); return; }
-        const v = num(); if(v < 0 || (!['minimale', 'maternita'].includes(ds.ctnImp) && v > 100)) throw new Error('Valore fuori misura.');
+        const v = num(); if(v < 0 || (!['minimale', 'maternita', 'noleggio'].includes(ds.ctnImp) && v > 100)) throw new Error('Valore fuori misura.');
         await ctnSaveCfg({ imp: { ...ctnState().imp, [ds.ctnImp]: v } }); ctnRefresh();
       }
     }catch(x){ ctnMsg = x.message || String(x); renderMain(); }
