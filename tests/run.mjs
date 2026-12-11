@@ -2127,6 +2127,12 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
       daStima: ctnImporto({ id: 's_saldo-tasse-2025', importo: null }, passaggio('2024-07')), aMano: ctnImporto({ id: 's_saldo-tasse-2025', importo: 5 }, passaggio('2024-07')),
       storico: (() => { const s = st({ mesi: [mese('2026-11'), mese('2026-12')] }); s.imp.inizio = '2026-12'; return ctnCalc(s).mesi.map(m => [m.storico, m.acc > 100]); })(),
       date: ctnScadenzeAnno('2027').map(s => s.data),
+      accantonato: (() => {
+        const quote = { inps: 300, tasse: 100 }, v = (data, importo) => ({ data, importo, contenitore: 'x' });
+        const s = st({ mesi: [mese('2026-11'), mese('2026-12', { confermato: '2026-12-11', quote }), mese('2027-01')], movimenti: [v('2026-10-05', 70), v('2026-12-20', 50), v('2026-12-21', -500)] });
+        s.imp.inizio = '2026-12';
+        return ctnAccantonato(s, ctnCalc(s).mesi).map(r => [r.mese.slice(2), r.acc, r.prog, r.aperto]);
+      })(),
       noleggio: (() => {
         const a = { ...f('2026-12'), competenza: '2026-11', enasarco: 100 }, n = (o, imp = {}) => { const s = st({ mesi: [mese('2026-12', { fatture: o })] }); Object.assign(s.imp, { noleggio: 122 }, imp); const m = ctnCalc(s).mesi[0]; return [m.noleggio, round2(m.netto - m.noleggio - m.acc - m.resta)]; };
         return [n([a]), n([a, { ...a }]), n([a, { ...a, competenza: '2026-12' }]), n([{ ...a, enasarco: 0 }]), n([a], { noleggio: 0 }), n([a], { inizio: '2027-01' })];
@@ -2154,6 +2160,7 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
   expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
   expect(r.pross, 'prossima fattura da Fatturazione');
+  expect(JSON.stringify(r.accantonato) === '[["26-10",70,70,false],["26-11",0,70,false],["26-12",450,520,false],["27-01",0,520,true]]', 'accantonato mese per mese: ' + JSON.stringify(r.accantonato));
   expect(JSON.stringify(r.noleggio) === '[[122,0],[122,0],[244,0],[0,0],[0,0],[0,0]]', 'noleggio auto: ' + JSON.stringify(r.noleggio));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
 });
@@ -2244,7 +2251,7 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [giaDentro] }));
   await page.waitForFunction(() => /non ho cambiato niente/.test(document.getElementById('ctnRoot').innerText));
   await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [giaDentro, { id: 'config', tipo: 'config', imp: { inizio: '2026-12' }, versato: { 2025: { crediti: 7 } } }, { id: 'm_2026-11', tipo: 'mese', mese: '2026-11', fatture: [{ id: 'b', numero: 'W', data: '2026-11-03', lordo: 1002, enasarco: 85, bollo: 2, netto: 917 }] }] }));
-  await page.waitForFunction(() => /Dati aggiunti/.test(document.getElementById('ctnRoot').innerText) && /Fatture dei mesi passati \(1\)/.test(document.getElementById('ctnRoot').innerText));
+  await page.waitForFunction(() => /Dati aggiunti/.test(document.getElementById('ctnRoot').innerText) && /Fatture e soldi accantonati/.test(document.getElementById('ctnRoot').innerText));
   expect((await ctnDoc(page, 'm_2026-12')).fatture.length === 1 && (await ctnDoc(page, 'm_2026-12')).fatture[0].lordo === 2002, 'una fattura già registrata non va toccata');
   // foglio: due case, con il totale in cima
   await page.evaluate(async () => {

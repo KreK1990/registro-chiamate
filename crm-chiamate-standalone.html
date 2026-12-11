@@ -283,6 +283,8 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-act{text-align:right;}
 .ctn-prev{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;text-align:right;}
 .ctn-prev > :first-child{text-align:left;}
+.ctn-prev small{display:block;font-size:11.5px;color:var(--muted);}
+.ctn-prev small .net-focus-btn{font-size:11.5px;padding:2px;}
 .ctn-check{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;}
 .ctn-check input{width:auto;}
 .ctn-voce{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:4px 0;border-top:1px solid var(--border);font-size:13px;}
@@ -6816,7 +6818,7 @@ function ctnFormHtml(st){
 }
 function ctnView(){
   const st = ctnState(), pross = ctnProssima(st), insieme = pross && st.mesi.some(x=>x.mese===pross.mese && x.mese >= st.imp.inizio);
-  const q = ctnCalc(st, insieme ? [pross] : []), storici = q.mesi.filter(x=>x.storico);
+  const q = ctnCalc(st, insieme ? [pross] : []), righe = ctnAccantonato(st, q.mesi);
   q.mesi = q.mesi.filter(x=>!x.storico);
   const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
@@ -6832,7 +6834,7 @@ function ctnView(){
     ${ctnVersHtml(st)}
     ${ctnScadHtml(st, q)}
     ${ctnPrevHtml(st)}
-    ${ctnStoriciHtml(storici)}
+    ${ctnStoriciHtml(righe)}
     ${ctnMovHtml(st)}
     ${ctnCasaHtml(st)}
     ${ctnImpHtml(st)}</div>`;
@@ -6905,11 +6907,25 @@ function ctnVersHtml(st){
       ${p.accInps ? r('Acconti INPS già versati', '−'+fmtEuro(round2(p.accInps))) : ''}</div>
       <div class="fc-note">Nel ${scelto} paghi il saldo del ${p.anno}, due acconti uguali per il ${scelto} e le rate fisse INPS.</div></details></div>`;
 }
-function ctnStoriciHtml(list){
-  const ff = list.flatMap(m=>m.fatt.map(f=>({ ...f, mese: m.mese }))); if(!ff.length) return '';
-  return `<details class="card" data-ctn-det="storici" ${ctnOpen.has('storici') ? 'open' : ''}><summary><strong>Fatture dei mesi passati (${ff.length})</strong></summary>
-    <div class="fc-note" style="margin:6px 0;">Contano per tasse e contributi, ma non per i contenitori.</div>
-    ${ff.reverse().map(f=>`<div class="fatt-order"><span>${fmtDate(f.data)} · ${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}</span><span>${fmtEuro(f.lordo)}</span></div>`).join('')}</details>`;
+// Quanto e' stato messo da parte ogni mese: quote dei mesi chiusi + soldi aggiunti a mano (data del movimento).
+// Il progressivo parte dai saldi iniziali e non scala i soldi spesi.
+function ctnAccantonato(st, mesi){
+  const agg = {}; st.movimenti.filter(v=>v.importo > 0).forEach(v=>{ const k = v.data.slice(0,7); agg[k] = (agg[k] || 0) + v.importo; });
+  let prog = st.contenitori.reduce((s,c)=>s + (Number(c.saldoIniziale) || 0), 0);
+  return [...new Set([...mesi.map(m=>m.mese), ...Object.keys(agg)])].sort().map(mese=>{
+    const m = mesi.find(x=>x.mese===mese), acc = round2((m && m.chiuso && !m.storico ? m.acc : 0) + (agg[mese] || 0));
+    prog = round2(prog + acc);
+    return { mese, fatt: m ? m.fatt : [], lordo: m ? m.lordo : 0, acc, prog, aperto: !!m && !m.chiuso };
+  });
+}
+function ctnStoriciHtml(righe){
+  if(!righe.length) return '';
+  const v = n=>n ? fmtEuro(n) : '—';
+  return `<details class="card" data-ctn-det="storici" ${ctnOpen.has('storici') ? 'open' : ''}><summary><strong>Fatture e soldi accantonati, mese per mese</strong></summary>
+    <div class="ctn-prev fatt-th"><span>Mese</span><span>Fatturato</span><span>Accantonato</span><span>Progressivo</span></div>
+    ${righe.slice().reverse().map(r=>`<div class="ctn-prev"><span>${monthLabel(r.mese)}${r.fatt.map(f=>`<small>${f.id ? `${fmtDate(f.data)} · ${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}` : 'Fattura prevista'}</small>`).join('')}</span>
+      <span>${v(r.lordo)}</span><span>${v(r.acc)}${r.aperto ? '<small>mese da chiudere</small>' : ''}</span><strong>${v(r.prog)}</strong></div>`).join('')}
+    <div class="fc-note" style="margin-top:6px;">Accantonato: i mesi chiusi con «Ho accantonato» e i soldi aggiunti con «muovi soldi». Il progressivo non toglie quello che poi spendi.</div></details>`;
 }
 function ctnScadHtml(st, q){
   const cur = todayISO().slice(0,4), manca = [cur, String(+cur + 1)].filter(y=>!st.scadenze.some(s=>s.data.startsWith(y)) && ctnScadenzeAnno(y).some(s=>s.data >= todayISO()));
