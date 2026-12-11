@@ -6528,8 +6528,8 @@ function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { ti
 const ctnIdx = d=>Number(d.slice(0,4)) * 12 + Number(d.slice(5,7));
 function ctnInpsFisso(i){ return i.minimale * i.aliqInps / 100 * (1 - i.riduzione / 100) + i.maternita; }
 function ctnEccedenza(reddito, mesi, i){ return Math.max(0, reddito - i.minimale * mesi / 12) * i.aliqInps / 100 * (1 - i.riduzione / 100); }
-// Prima dell'iscrizione ai Commercianti (`commDal`, vuoto = da sempre) i compensi vanno alla Gestione Separata.
-const ctnGs = (f, i)=>!!(i.commDal && f.competenza && f.competenza < i.commDal);
+// Quanto incassato prima dell'iscrizione ai Commercianti (`commDal`, vuoto = da sempre) va alla Gestione Separata.
+const ctnGs = (f, i)=>!!(i.commDal && f.mese < i.commDal);
 // Contributi e imposta maturati dalle fatture (dello stesso anno).
 function ctnMaturato(ff, i){
   const red = l=>l.reduce((s,f)=>s+f.lordo, 0) * i.coeff / 100, comm = ff.filter(f=>!ctnGs(f, i)), n = new Set(comm.map(f=>f.mese)).size;
