@@ -6466,21 +6466,21 @@ function bindFatt(main){
 // Spenta per tutti: si accende in Impostazioni (settings.contenitori.attivo). Niente importi in Oggi.
 // Il repository e' pubblico: nomi, spese e redditi SOLO in Firestore, mai qui.
 // Collection `contenitori` (nei backup), un documento per cosa, distinti da `tipo`:
-// - 'config' {imp (CTN_DEF), contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
+// - 'config' {imp (CTN_DEF), versato {anno: {contributi, accInps, accTasse, crediti}}, contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
 //   casa {anni, totali, voci [{gruppo, voce, importi{anno}}], modifiche {chiave: euro}, lettoIl}}
 // - 'm_YYYY-MM' tipo 'mese' {mese (di incasso), fatture [{id, numero, data, competenza, lordo, enasarco, bollo, netto}],
 //   confermato, quote {contenitore: euro} (fotografia alla chiusura), modifiche {contenitore: euro}}
 // - 's_...' tipo 'scadenza' {nome, data, contenitore, importo|null, auto (rata INPS fissa), stima, pagata}
 // - 'v_...' tipo 'movimento' {data, contenitore, importo (+/-), nota}
 // ---------------------------------------------------------------------------
-const CTN_DEF = { aliquota: 15, riduzione: 0, coeff: 62, minimale: 18808, aliqInps: 24.48, maternita: 7.44, enasarco: 8.5, annoCasa: '' };
+const CTN_DEF = { aliquota: 15, riduzione: 0, coeff: 62, minimale: 18808, aliqInps: 24.48, maternita: 7.44, enasarco: 8.5, annoCasa: '', aliqGs: 26.07, commDal: '', inizio: '' };
 const CTN_BASE = [{ id:'inps', nome:'Contributi INPS', tipo:'inps', saldoIniziale: 0 }, { id:'tasse', nome:'Imposta sostitutiva', tipo:'tasse', saldoIniziale: 0 }];
 const CTN_FISC = ['inps', 'tasse'], CTN_BOLLO = 2, CTN_MESI_PREV = 6;
-let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null;
+let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '';
 const ctnOpen = new Set();
 const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
+function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
 function ctnNav(){ document.getElementById('navCtn')?.classList.toggle('hidden', !ctnOn()); }
 function onCtnSnapshot(snap){
   ctnDocs = new Map(snap.docs.map(d=>[d.id, d.data()]));
@@ -6496,42 +6496,76 @@ async function ctnWrite(id, data){
 async function ctnDel(id){ ctnDocs.delete(id); await db.collection('contenitori').doc(id).delete(); }
 function ctnState(){
   const c = ctnDocs.get('config') || {}, of = t=>[...ctnDocs].filter(([, d])=>d.tipo===t).map(([id, d])=>({ ...d, id }));
-  return { imp: { ...CTN_DEF, ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE,
+  return { imp: { ...CTN_DEF, ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {},
     casa: { anni: [], totali: {}, voci: [], modifiche: {}, ...(c.casa || {}) },
     mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)) };
 }
-function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, ...patch }); }
+function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, ...patch }); }
 
 // --- Calcoli (funzioni pure) ---
 const ctnIdx = d=>Number(d.slice(0,4)) * 12 + Number(d.slice(5,7));
 function ctnInpsFisso(i){ return i.minimale * i.aliqInps / 100 * (1 - i.riduzione / 100) + i.maternita; }
 function ctnEccedenza(reddito, mesi, i){ return Math.max(0, reddito - i.minimale * mesi / 12) * i.aliqInps / 100 * (1 - i.riduzione / 100); }
-// Contributi e imposta maturati da fatture che coprono n mesi dello stesso anno.
-function ctnMaturato(ff, n, i){
-  const reddito = ff.reduce((s,f)=>s+f.lordo, 0) * i.coeff / 100, ena = ff.reduce((s,f)=>s+f.enasarco, 0);
-  const inps = ctnInpsFisso(i) * n / 12 + ctnEccedenza(reddito, n, i);
-  return { inps, tasse: Math.max(0, reddito - inps - ena) * i.aliquota / 100 };
+// Prima dell'iscrizione ai Commercianti (`commDal`, vuoto = da sempre) i compensi vanno alla Gestione Separata.
+const ctnGs = (f, i)=>!!(i.commDal && f.competenza && f.competenza < i.commDal);
+// Contributi e imposta maturati dalle fatture (dello stesso anno).
+function ctnMaturato(ff, i){
+  const red = l=>l.reduce((s,f)=>s+f.lordo, 0) * i.coeff / 100, comm = ff.filter(f=>!ctnGs(f, i)), n = new Set(comm.map(f=>f.mese)).size;
+  const inps = ctnInpsFisso(i) * n / 12 + ctnEccedenza(red(comm), n, i) + (red(ff) - red(comm)) * i.aliqGs / 100;
+  return { inps, tasse: Math.max(0, red(ff) - inps - ff.reduce((s,f)=>s+f.enasarco, 0)) * i.aliquota / 100 };
 }
 // Quota di ogni mese = progressivo dell'anno meno quanto gia' maturato nei mesi prima.
 function ctnPerMese(ff, i){
   const out = new Map(), mesi = [...new Set(ff.map(f=>f.mese))].sort();
   [...new Set(mesi.map(m=>m.slice(0,4)))].forEach(y=>{
     const max = { inps: 0, tasse: 0 };
-    mesi.filter(m=>m.startsWith(y)).forEach((m, k)=>{
-      const t = ctnMaturato(ff.filter(f=>f.mese.startsWith(y) && f.mese<=m), k + 1, i), r = {};
+    mesi.filter(m=>m.startsWith(y)).forEach(m=>{
+      const t = ctnMaturato(ff.filter(f=>f.mese.startsWith(y) && f.mese<=m), i), r = {};
       CTN_FISC.forEach(x=>{ r[x] = Math.max(0, t[x] - max[x]); max[x] = Math.max(max[x], t[x]); });
       out.set(m, r);
     });
   });
   return out;
 }
-function ctnImporto(s, i){ return s.importo!=null ? s.importo : s.auto ? round2(ctnInpsFisso(i) / 4) : null; }
+// Importo di una scadenza: quello scritto a mano (o pagato), altrimenti la stima (rata fissa, o saldo e acconti).
+function ctnImporto(s, st){
+  if(s.importo!=null && (!s.stima || s.pagata)) return s.importo;
+  if(s.auto) return round2(ctnInpsFisso(st.imp) / 4);
+  const m = /^s_(saldo|acconto)-(tasse|inps)-(\d{4})$/.exec(s.id || ''), p = m && ctnAnno(st, +m[3] - 1);
+  return p ? p[m[1]+'-'+m[2]] : null;
+}
+// Quanto deriva dal fatturato di un anno: contributi, imposta, e quindi saldo e acconti da versare l'anno dopo.
+// Tutto per cassa: l'imposta scala i contributi PAGATI nell'anno (anche se riferiti all'anno prima) e l'Enasarco.
+// 1° e 2° acconto = meta' ciascuno del dovuto; Gestione Separata 40% + 40%, solo se non si e' passati ai Commercianti.
+function ctnAnno(st, y){
+  st.anni = st.anni || new Map();
+  if(st.anni.has(y)) return st.anni.get(y);
+  const i = st.imp, Y = String(y), reg = st.mesi.filter(m=>m.mese.startsWith(Y)).flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese })));
+  const attese = Y===todayISO().slice(0,4) ? ctnAttese(st, 12).filter(f=>f.mese.startsWith(Y)) : [], ff = [...reg, ...attese];
+  st.anni.set(y, null);
+  if(!ff.length) return null;
+  const v = { contributi: 0, accInps: 0, accTasse: 0, crediti: 0, ...(st.versato[Y] || {}) };
+  const lordo = ff.reduce((s,f)=>s+f.lordo, 0), enasarco = ff.reduce((s,f)=>s+f.enasarco, 0), reddito = lordo * i.coeff / 100;
+  const redGs = ff.filter(f=>ctnGs(f, i)).reduce((s,f)=>s+f.lordo, 0) * i.coeff / 100;
+  const mesiComm = !i.commDal ? 12 : Math.max(0, Math.min(12, 13 - (ctnIdx(i.commDal) - y * 12)));
+  const ecc = mesiComm ? ctnEccedenza(reddito - redGs, mesiComm, i) : 0, gs = redGs * i.aliqGs / 100;
+  // versamenti dell'anno gia' in elenco fra le scadenze (i due acconti sono uguali: il secondo vale per due)
+  const scad = st.scadenze.filter(s=>s.data.startsWith(Y)), val = id=>{ const s = scad.find(x=>x.id===id); return (s && ctnImporto(s, st)) || 0; };
+  const accInps = v.accInps + val(`s_acconto-inps-${Y}`) * 2, accTasse = v.accTasse + val(`s_acconto-tasse-${Y}`) * 2;
+  const pagati = v.contributi + scad.filter(s=>s.contenitore==='inps').reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0);
+  const tasse = Math.max(0, reddito - pagati - enasarco) * i.aliquota / 100, accGs = mesiComm ? 0 : gs * 0.4, pos = n=>round2(Math.max(0, n));
+  const r = { anno: Y, lordo, enasarco, reddito, ecc, gs, pagati, tasse, accInps, accTasse, crediti: v.crediti, attese: attese.length, mesi: new Set(ff.map(f=>f.mese)).size,
+    'saldo-tasse': pos(tasse * 1.5 - accTasse - v.crediti), 'acconto-tasse': pos(tasse / 2),
+    'saldo-inps': pos(ecc * 1.5 + gs + accGs - accInps), 'acconto-inps': pos(ecc / 2 + accGs) };
+  st.anni.set(y, r);
+  return r;
+}
 // Quanto serve questo mese per arrivare pronti: per ogni scadenza (tutto il dovuto fin li' - saldo) / mesi che
 // mancano; vince la piu' esigente.
 function ctnFabbisogno(st, cid, mese, saldo){
   let max = 0, quale = null, cum = 0;
   st.scadenze.filter(s=>s.contenitore===cid && !s.pagata).forEach(s=>{
-    const v = ctnImporto(s, st.imp); if(v==null) return;
+    const v = ctnImporto(s, st); if(v==null) return;
     cum += v;
     const serve = (cum - saldo) / Math.max(1, ctnIdx(s.data) - ctnIdx(mese));
     if(serve > max){ max = serve; quale = s; }
@@ -6558,7 +6592,7 @@ function ctnCalc(st, extra = []){
   const mat = ctnPerMese(ff, st.imp), saldi = ctnSaldi(st), run = { ...saldi }, gruppi = {};
   ctnVoci(st).forEach(v=>gruppi[v.gruppo] = (gruppi[v.gruppo] || 0) + v.mensile);
   const mesi = [...mat.keys()].sort().map(mese=>{
-    const fatt = ff.filter(f=>f.mese===mese), doc = st.mesi.find(m=>m.mese===mese) || {}, chiuso = !!doc.confermato, tot = k=>round2(fatt.reduce((s,f)=>s+(f[k] || 0), 0));
+    const fatt = ff.filter(f=>f.mese===mese), doc = st.mesi.find(m=>m.mese===mese) || {}, storico = mese < st.imp.inizio, chiuso = storico || !!doc.confermato, tot = k=>round2(fatt.reduce((s,f)=>s+(f[k] || 0), 0));
     const righe = st.contenitori.map(c=>{
       let calc, motivo;
       if(CTN_FISC.includes(c.tipo)){
@@ -6568,28 +6602,20 @@ function ctnCalc(st, extra = []){
       else { calc = Number(c.importo) || 0; motivo = 'fisso ogni mese'; }
       calc = round2(calc);
       const mano = (doc.modifiche || {})[c.id];
-      const quota = round2(chiuso ? (doc.quote || {})[c.id] : mano!=null ? mano : calc);
+      const quota = round2(chiuso ? (doc.quote || {})[c.id] || 0 : mano!=null ? mano : calc);
       if(!chiuso) run[c.id] += quota;
       return { c, quota, calc, motivo, mano: !chiuso && mano!=null };
     });
     const netto = tot('netto'), acc = round2(righe.reduce((s,r)=>s+r.quota, 0));
-    return { mese, chiuso, fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, acc, resta: round2(netto - acc), prevista: fatt.every(f=>f.prevista) };
+    return { mese, chiuso, storico, fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, acc, resta: round2(netto - acc), prevista: fatt.every(f=>f.prevista) };
   });
   const disp = { ...saldi };
   const scadenze = st.scadenze.map(s=>{
-    const v = ctnImporto(s, st.imp); let coperto = 0;
+    const v = ctnImporto(s, st); let coperto = 0;
     if(v!=null && !s.pagata){ coperto = round2(Math.max(0, Math.min(v, disp[s.contenitore] || 0))); disp[s.contenitore] -= coperto; }
     return { ...s, v, coperto };
   });
   return { mesi, saldi, scadenze };
-}
-// Saldo e acconti dell'anno dopo dal fatturato di un anno: l'imposta scala i soli contributi pagati; 1° e 2°
-// acconto = meta' ciascuno di quanto dovuto per l'anno chiuso.
-function ctnStima(i, d){
-  const reddito = d.fatturato * i.coeff / 100, dopo = String(+d.anno + 1);
-  const ecc = ctnEccedenza(reddito, d.mesi, i), tax = Math.max(0, reddito - d.fissi - d.accInps - d.enasarco) * i.aliquota / 100;
-  return [['saldo-tasse', tax * 1.5 - d.accTasse], ['saldo-inps', ecc * 1.5 - d.accInps], ['acconto-tasse', tax / 2], ['acconto-inps', ecc / 2]]
-    .map(([k, v])=>({ id: `s_${k}-${dopo}`, importo: round2(Math.max(0, v)) }));
 }
 // Una scadenza di sabato o domenica passa al lunedi'.
 function ctnFeriale(iso){ const g = new Date(iso+'T12:00:00').getDay(); return g===6 ? addDaysISO(iso, 2) : g===0 ? addDaysISO(iso, 1) : iso; }
@@ -6605,15 +6631,17 @@ function ctnAtteso(comp, inc){
   const cur = todayISO().slice(0,7), c = fattCfg(), e = inc.get(comp) || { arrivo: 0, fc: 0 };
   return round2((comp <= cur ? fattTotal(comp) : c.auto + c.fisso) + (comp >= cur ? e.arrivo + (ctnConFc ? e.fc : 0) : 0));
 }
-function ctnPrevisione(st){
+// Fatture attese dei prossimi `n` mesi dopo l'ultima registrata.
+function ctnAttese(st, n){
   const cur = todayISO().slice(0,7), reg = st.mesi.map(m=>m.mese).sort().pop(), inc = fattIncoming();
-  const first = reg && reg >= cur ? ymAdd(reg, 1) : cur, extra = [];
-  for(let k = 0; k < CTN_MESI_PREV; k++){
-    const mese = ymAdd(first, k), imponibile = ctnAtteso(ymAdd(mese, -1), inc), lordo = round2(imponibile + CTN_BOLLO), enasarco = round2(imponibile * st.imp.enasarco / 100);
-    extra.push({ mese, lordo, enasarco, bollo: CTN_BOLLO, netto: round2(lordo - enasarco), prevista: true });
+  const first = reg && reg >= cur ? ymAdd(reg, 1) : cur, out = [];
+  for(let k = 0; k < n; k++){
+    const mese = ymAdd(first, k), competenza = ymAdd(mese, -1), imponibile = ctnAtteso(competenza, inc), lordo = round2(imponibile + CTN_BOLLO), enasarco = round2(imponibile * st.imp.enasarco / 100);
+    out.push({ mese, competenza, lordo, enasarco, bollo: CTN_BOLLO, netto: round2(lordo - enasarco), prevista: true });
   }
-  return ctnCalc(st, extra).mesi.filter(m=>m.prevista);
+  return out;
 }
+const ctnPrevisione = st=>ctnCalc(st, ctnAttese(st, CTN_MESI_PREV)).mesi.filter(m=>m.prevista);
 // Confronto della fattura con il totale calcolato in Consegne -> Fatturazione per il mese di competenza.
 function ctnConfronto(f){
   if(!f.competenza || (!fatture.has(f.competenza) && !fattRows(f.competenza).length)) return null;
@@ -6631,10 +6659,11 @@ function ctnParseFattura(lines){
   if(lordo==null && netto!=null){ lordo = round2(netto + enasarco); avvisi.push('Totale documento non trovato: ricavato dal netto.'); }
   if(lordo==null) avvisi.push('Importi non trovati: scrivili a mano.');
   else if(netto!=null && Math.abs(lordo - enasarco - netto) > 0.01) avvisi.push('Lordo meno Enasarco non dà il netto: controlla gli importi.');
-  if(trat==null) avvisi.push('Trattenuta Enasarco non trovata: controlla che sia giusto.');
+  if(trat==null && /enasarco/i.test(t)) avvisi.push('Trattenuta Enasarco non trovata: scrivila a mano.');
+  if(/Totale IVA\s+(?!0,00)\d/i.test(t)) avvisi.push('Fattura con IVA: non è in regime forfettario, registrala solo se è giusta.');
   if(/nota di credito/i.test(t)) avvisi.push('Sembra una nota di credito: scrivi gli importi con il segno meno.');
   let competenza = data ? ymAdd(data.slice(0,7), -1) : '';
-  const mm = new RegExp('mese di ('+MONTHS_LONG.join('|')+')', 'i').exec(t);
+  const mm = new RegExp('mese di\\s+('+MONTHS_LONG.join('|')+')', 'i').exec(t);
   if(mm && data){ const n = MONTHS_LONG.indexOf(mm[1].toLowerCase()) + 1; competenza = `${n > +data.slice(5,7) ? +data.slice(0,4) - 1 : data.slice(0,4)}-${String(n).padStart(2,'0')}`; }
   return { numero: h ? h[1].trim() : '', data, mese: data.slice(0,7), competenza, lordo, enasarco, bollo, avvisi };
 }
@@ -6669,13 +6698,24 @@ async function ctnTakeSheet(file){
   await ctnSaveCfg({ imp, contenitori, casa: { ...letto, modifiche: st.casa.modifiche } });
   ctnMsg = `Foglio letto: ${letto.voci.length} voci di spesa.`;
 }
-// Trasferimento dal programma sul PC: {contenitori: [{id, ...}]}, solo se la sezione e' ancora vuota.
+// File di dati preparato a parte, {contenitori: [{id, ...}]}: aggiunge solo quello che manca, non sovrascrive niente.
 async function ctnImport(file){
-  if(ctnDocs.size) throw new Error('la sezione contiene già dei dati, non importo per non sovrascriverli');
-  const list = (JSON.parse(await file.text()) || {}).contenitori;
+  const list = (JSON.parse(await file.text()) || {}).contenitori, vuoto = x=>x==null || x==='';
   if(!Array.isArray(list) || !list.length || list.some(d=>!/^(config|[msv]_[\w-]+)$/.test(d.id || ''))) throw new Error('il file non contiene i dati dei contenitori');
-  for(const { id, ...d } of list) await ctnWrite(id, d);
-  ctnMsg = 'Dati trasferiti.';
+  const unisci = (mio, nuovo)=>{ const o = { ...(mio || {}) }; Object.entries(nuovo || {}).forEach(([k, v])=>{ if(vuoto(o[k])) o[k] = v; }); return o; };
+  let n = 0;
+  for(const { id, ...d } of list){
+    const c = ctnDocs.get(id);
+    let nuovo = null;
+    if(!c) nuovo = d;
+    else if(id==='config') nuovo = { ...d, ...c, imp: unisci(c.imp, d.imp), versato: unisci(c.versato, d.versato) };
+    else if(d.tipo==='mese'){
+      const altre = (d.fatture || []).filter(f=>!(c.fatture || []).some(x=>x.id===f.id || (x.numero===f.numero && x.data===f.data)));
+      if(altre.length) nuovo = { ...c, fatture: [...(c.fatture || []), ...altre] };
+    }
+    if(nuovo && JSON.stringify(nuovo)!==JSON.stringify(c)){ await ctnWrite(id, nuovo); n++; }
+  }
+  ctnMsg = n ? 'Dati aggiunti.' : 'C\'era già tutto: non ho cambiato niente.';
 }
 async function ctnTakeFiles(files){
   if(!files.length) return;
@@ -6727,27 +6767,18 @@ function ctnFormHtml(st){
   if(e.kind==='scad'){
     const s = st.scadenze.find(x=>x.id===e.id) || {};
     return ctnForm(s.id ? 'Modifica la scadenza' : 'Nuova scadenza', `<div class="field-row">${ctnField('nome', 'Cosa devi pagare', s.nome, 'required')}${ctnField('data', 'Entro il', s.data, 'type="date" required')}</div>
-      <div class="field-row">${ctnMoney('importo', `Importo${s.auto ? ' (vuoto = stima dal minimale INPS)' : ''}`, s.importo)}<div><label>Contenitore</label><select name="contenitore">${st.contenitori.filter(c=>CTN_FISC.includes(c.tipo)).map(c=>`<option value="${esc(c.id)}" ${c.id===s.contenitore ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></div></div>`,
+      <div class="field-row">${ctnMoney('importo', 'Importo (vuoto = stima)', s.stima ? null : s.importo)}<div><label>Contenitore</label><select name="contenitore">${st.contenitori.filter(c=>CTN_FISC.includes(c.tipo)).map(c=>`<option value="${esc(c.id)}" ${c.id===s.contenitore ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></div></div>`,
       s.id ? ctnAsk('delscad', 'delscad', s.id, 'elimina', 'Eliminare la scadenza?') : '');
   }
-  const d = ctnStimaDati(st);
-  return ctnForm('Stima saldo e acconti', `<div class="fc-note" style="margin-bottom:8px;">Parte dalle fatture registrate qui e, per i mesi che mancano, da quelle emesse in Fatturazione. Controlla i totali dell'anno. Gli importi scritti da te non vengono toccati.</div>
-    <div class="field-row">${ctnField('anno', 'Anno', d.anno, 'inputmode="numeric" required')}${ctnField('mesi', 'Mesi di attività nell\'anno', String(d.mesi || ''), 'inputmode="numeric" required')}</div>
-    <div class="field-row">${ctnMoney('fatturato', 'Fatturato lordo dell\'anno', d.fatturato || '')}${ctnMoney('enasarco', 'Enasarco trattenuto', d.enasarco || '')}</div>
-    <div class="field-row">${ctnMoney('fissi', 'Contributi INPS fissi pagati nell\'anno', '')}${ctnMoney('accInps', 'Acconti INPS già versati', '')}</div>
-    <div class="field-row">${ctnMoney('accTasse', 'Acconti imposta già versati', '')}</div>`);
-}
-function ctnStimaDati(st){
-  const anno = todayISO().slice(0,4); let fatturato = 0, enasarco = 0, mesi = 0;
-  for(let k = 1; k <= 12; k++){
-    const m = `${anno}-${String(k).padStart(2,'0')}`, reg = st.mesi.find(x=>x.mese===m), doc = fatture.get(ymAdd(m, -1));
-    if(reg && (reg.fatture || []).length){ reg.fatture.forEach(f=>{ fatturato += f.lordo; enasarco += f.enasarco; }); mesi++; }
-    else if(doc && doc.stato==='emessa'){ fatturato += doc.totale + CTN_BOLLO; enasarco += doc.totale * st.imp.enasarco / 100; mesi++; }
-  }
-  return { anno, fatturato: round2(fatturato), enasarco: round2(enasarco), mesi };
+  const v = st.versato[e.id] || {};
+  return ctnForm('Cosa hai versato nel '+esc(e.id), `<div class="fc-note" style="margin-bottom:8px;">Solo quello pagato con F24 e non segnato qui come scadenza pagata.</div>
+    <div class="field-row">${ctnMoney('contributi', 'Contributi INPS versati in tutto', v.contributi)}${ctnMoney('accInps', `di cui acconti per il ${esc(e.id)}`, v.accInps)}</div>
+    <div class="field-row">${ctnMoney('accTasse', 'Acconti di imposta sostitutiva', v.accTasse)}${ctnMoney('crediti', 'Crediti da scalare (es. acconti IRPEF)', v.crediti)}</div>`);
 }
 function ctnView(){
-  const st = ctnState(), q = ctnCalc(st), m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
+  const st = ctnState(), q = ctnCalc(st), storici = q.mesi.filter(x=>x.storico);
+  q.mesi = q.mesi.filter(x=>!x.storico);
+  const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
   const top = ctnEdit && ['fatt', 'cont', 'mov'].includes(ctnEdit.kind), form = ctnFormHtml(st);
   return `<div id="ctnRoot"><h2 style="margin-bottom:12px;">Contenitori</h2>
@@ -6757,8 +6788,10 @@ function ctnView(){
     ${m ? ctnMeseHtml(q, m) : ''}
     ${ctnBoxesHtml(st, q, m)}
     ${!top ? form : ''}
+    ${ctnVersHtml(st)}
     ${ctnScadHtml(st, q)}
     ${ctnPrevHtml(st)}
+    ${ctnStoriciHtml(storici)}
     ${ctnMovHtml(st)}
     ${ctnCasaHtml(st)}
     ${ctnImpHtml(st)}</div>`;
@@ -6785,6 +6818,40 @@ function ctnBoxesHtml(st, q, m){
       <div class="ctn-box-f"><span>Dentro ora <strong>${fmtEuro(round2(q.saldi[c.id]))}</strong></span>${ctnLink('mov', 'muovi soldi', c.id)}</div></div>`; };
   return `<div class="ctn-head"><h3>${m && !m.chiuso ? 'Quanto mettere da parte' : 'I tuoi contenitori'}</h3>${ctnBtn('newcont', '+ Contenitore')}</div><div class="ctn-grid">${st.contenitori.map(box).join('')}</div>`;
 }
+// Anno dei versamenti mostrato: da ottobre il prossimo, prima quello in corso (se ci sono i dati per stimarlo).
+function ctnAnniVers(st){
+  const cur = +todayISO().slice(0,4), anni = [cur, cur + 1].filter(y=>ctnAnno(st, y - 1)), pref = +todayISO().slice(5,7) >= 10 ? cur + 1 : cur;
+  const scelto = anni.includes(+ctnAnnoVers) ? +ctnAnnoVers : anni.includes(pref) ? pref : anni[anni.length - 1];
+  return { anni, scelto };
+}
+function ctnVersHtml(st){
+  const { anni, scelto } = ctnAnniVers(st); if(!scelto) return '';
+  const p = ctnAnno(st, scelto - 1), docs = st.scadenze.filter(s=>s.data.startsWith(String(scelto))), list = docs.length ? docs : ctnScadenzeAnno(String(scelto));
+  const tondo = n=>fmtEuro(Math.round(n / 10) * 10).replace(',00', ''), tot = c=>list.filter(s=>s.contenitore===c).reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0), inps = tot('inps'), tasse = tot('tasse'), i = st.imp;
+  const giu = list.filter(s=>/^\d{4}-0[67]/.test(s.data)).reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0), r = (a, b, c = '')=>`<div class="${c}"><span>${a}</span><span>${b}</span></div>`;
+  return `<div class="card"><div class="ctn-head"><h3>Quanto verserai nel ${anni.length > 1 ? `<select id="ctnAnnoVers" style="width:auto;padding:2px 6px;" aria-label="Anno dei versamenti">${anni.map(y=>`<option ${y===scelto ? 'selected' : ''}>${y}</option>`).join('')}</select>` : scelto}</h3>${ctnBtn('versato', 'Versato nel '+p.anno, p.anno)}</div>
+    <div class="fc-tiles"><div class="fc-tile"><div class="fc-value">${tondo(inps + tasse)}</div><div class="fc-label">in tutto, circa</div></div>
+      <div class="fc-tile"><div class="fc-value">${tondo(inps)}</div><div class="fc-label">contributi INPS</div></div>
+      <div class="fc-tile"><div class="fc-value">${tondo(tasse)}</div><div class="fc-label">imposta sostitutiva</div></div>
+      <div class="fc-tile"><div class="fc-value">${tondo(giu)}</div><div class="fc-label">di questi, a giugno</div></div></div>
+    <details data-ctn-det="vers" ${ctnOpen.has('vers') ? 'open' : ''} style="margin-top:8px;"><summary>Come ci arrivo</summary><div class="ctn-conto" style="padding:6px 0;">
+      ${r(`Incassi del ${p.anno}${p.attese ? `, di cui ${p.attese===1 ? 'un mese previsto' : p.attese+' mesi previsti'}` : ''}`, fmtEuro(round2(p.lordo)))}
+      ${r(`Reddito (${fmtNum(i.coeff).replace(',00', '')}%)`, fmtEuro(round2(p.reddito)))}
+      ${r('Contributi INPS pagati nell\'anno', '−'+fmtEuro(round2(p.pagati)))}
+      ${r('Enasarco', '−'+fmtEuro(round2(p.enasarco)))}
+      ${r(`Imposta sostitutiva ${p.anno} (${fmtNum(i.aliquota).replace(',00', '')}%)`, fmtEuro(round2(p.tasse)), 'tot')}
+      ${p.accTasse || p.crediti ? r('Acconti e crediti da scalare', '−'+fmtEuro(round2(p.accTasse + p.crediti))) : ''}
+      ${r(`INPS Commercianti ${p.anno}, oltre le rate fisse`, fmtEuro(round2(p.ecc)), 'tot')}
+      ${p.gs ? r(`INPS Gestione Separata ${p.anno}, fino a ${monthLabel(ymAdd(i.commDal, -1) < p.anno+'-12' ? ymAdd(i.commDal, -1) : p.anno+'-12')}`, fmtEuro(round2(p.gs))) : ''}
+      ${p.accInps ? r('Acconti INPS già versati', '−'+fmtEuro(round2(p.accInps))) : ''}</div>
+      <div class="fc-note">Nel ${scelto} paghi il saldo del ${p.anno}, due acconti uguali per il ${scelto} e le rate fisse INPS.</div></details></div>`;
+}
+function ctnStoriciHtml(list){
+  const ff = list.flatMap(m=>m.fatt.map(f=>({ ...f, mese: m.mese }))); if(!ff.length) return '';
+  return `<details class="card" data-ctn-det="storici" ${ctnOpen.has('storici') ? 'open' : ''}><summary><strong>Fatture dei mesi passati (${ff.length})</strong></summary>
+    <div class="fc-note" style="margin:6px 0;">Contano per tasse e contributi, ma non per i contenitori.</div>
+    ${ff.reverse().map(f=>`<div class="fatt-order"><span>${fmtDate(f.data)} · ${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}</span><span>${fmtEuro(f.lordo)}</span></div>`).join('')}</details>`;
+}
 function ctnScadHtml(st, q){
   const cur = todayISO().slice(0,4), manca = [cur, String(+cur + 1)].filter(y=>!st.scadenze.some(s=>s.data.startsWith(y)) && ctnScadenzeAnno(y).some(s=>s.data >= todayISO()));
   const senza = q.scadenze.filter(s=>s.v==null && !s.pagata).length;
@@ -6792,7 +6859,7 @@ function ctnScadHtml(st, q){
       <span class="fatt-num">${s.v==null ? '—' : fmtEuro(s.v)}</span>
       <span>${s.pagata ? 'pagata il '+fmtDate(s.pagata) : s.v==null ? '<span class="pdf-warn">manca l\'importo</span>' : s.coperto >= s.v - 0.004 ? 'pronta' : 'mancano '+fmtEuro(s.v - s.coperto)}</span>
       <span class="ctn-act">${s.pagata ? ctnLink('unpay', 'annulla', s.id) : `${s.v==null ? '' : ctnLink('pay', 'segna pagata', s.id)} ${ctnLink('editscad', 'modifica', s.id)}`}</span></div>`;
-  return `<div class="card"><div class="ctn-head"><h3>Scadenze di tasse e contributi</h3><span class="todo-actions">${manca.map(y=>ctnBtn('addyear', 'Aggiungi quelle del '+y, y)).join('')}${ctnBtn('stima', 'Stima saldo e acconti')}${ctnBtn('newscad', '+ Scadenza')}</span></div>
+  return `<div class="card"><div class="ctn-head"><h3>Scadenze di tasse e contributi</h3><span class="todo-actions">${manca.map(y=>ctnBtn('addyear', 'Aggiungi quelle del '+y, y)).join('')}${ctnBtn('newscad', '+ Scadenza')}</span></div>
     ${senza ? `<div class="fatt-warn">${senza===1 ? 'Una scadenza è senza importo: per ora non entra' : senza+' scadenze sono senza importo: per ora non entrano'} nei conti.</div>` : ''}
     ${q.scadenze.length ? q.scadenze.map(row).join('') : '<div class="empty" style="padding:4px 0;">Nessuna scadenza.</div>'}</div>`;
 }
@@ -6816,12 +6883,13 @@ function ctnCasaHtml(st){
     ${voci.map(v=>`<div class="ctn-voce"><span>${esc(v.gruppo)} · ${esc(v.voce)}</span><span class="fc-note">${fmtEuro(v.annuo)} l'anno</span><span>${v.mano!=null ? ctnLink('resetv', 'come nel foglio', v.k) : ''} <input data-ctn-voce="${esc(v.k)}" value="${fmtNum(round2(v.mensile))}" inputmode="decimal" aria-label="${esc(v.voce)} al mese"></span></div>`).join('')}</details>`;
 }
 function ctnImpHtml(st){
-  const i = st.imp, inp = (k, l)=>`<div><label>${l}</label><input data-ctn-imp="${k}" aria-label="${l}" inputmode="decimal" value="${fmtNum(i[k])}"></div>`;
+  const i = st.imp, inp = (k, l)=>`<div><label>${l}</label><input data-ctn-imp="${k}" aria-label="${l}" inputmode="decimal" value="${fmtNum(i[k])}"></div>`, mes = (k, l)=>`<div><label>${l}</label><input data-ctn-imp="${k}" aria-label="${l}" type="month" value="${esc(i[k])}"></div>`;
   return `<details class="card" data-ctn-det="imp" ${ctnOpen.has('imp') ? 'open' : ''}><summary><strong>Dati fiscali</strong></summary>
     <div class="field-row" style="margin-top:8px;">${inp('aliquota', 'Imposta sostitutiva (%), 5 o 15')}${inp('riduzione', 'Riduzione contributi INPS (%), 0 o 35')}</div>
     <div class="field-row">${inp('minimale', 'Reddito minimale INPS (€)')}${inp('aliqInps', 'Aliquota INPS (%)')}</div>
     <div class="field-row">${inp('coeff', 'Coefficiente di redditività (%)')}${inp('maternita', 'Quota maternità annua (€)')}</div>
-    <div class="field-row">${inp('enasarco', 'Enasarco a tuo carico (%), per la previsione')}</div>
+    <div class="field-row">${inp('enasarco', 'Enasarco a tuo carico (%), per la previsione')}${inp('aliqGs', 'Aliquota INPS Gestione Separata (%)')}</div>
+    <div class="field-row">${mes('commDal', 'INPS Commercianti dal mese (vuoto = da sempre)')}${mes('inizio', 'Uso i contenitori dal mese')}</div>
     <div class="fc-note">Contributo INPS fisso: ${fmtEuro(round2(ctnInpsFisso(i)))} l'anno. Valori INPS del 2026: aggiornali a febbraio. I conti sono una stima, gli importi da versare li dà il commercialista.</div></details>`;
 }
 
@@ -6859,18 +6927,9 @@ async function ctnSubmit(form){
     if(!d.nome || !d.data) throw new Error('Indica cosa devi pagare ed entro quando.');
     await ctnWrite(e.id || 's_'+ctnUid(), { ...s, nome: d.nome, data: d.data, contenitore: d.contenitore, importo: ctnNum(d.importo, 'Importo'), stima: false });
   }
-  if(e.kind==='stima'){
-    if(!/^20\d\d$/.test(d.anno)) throw new Error('Controlla l\'anno.');
-    const mesi = Math.round(ctnNum(d.mesi, 'Mesi di attività', true));
-    if(mesi < 1 || mesi > 12) throw new Error('I mesi di attività vanno da 1 a 12.');
-    const voci = ctnStima(st.imp, { anno: d.anno, mesi, fatturato: ctnNum(d.fatturato, 'Fatturato', true), enasarco: ctnNum(d.enasarco, 'Enasarco') || 0, fissi: ctnNum(d.fissi, 'INPS fissi pagati') || 0, accInps: ctnNum(d.accInps, 'Acconti INPS') || 0, accTasse: ctnNum(d.accTasse, 'Acconti imposta') || 0 });
-    const base = ctnScadenzeAnno(String(+d.anno + 1));
-    for(const v of voci){
-      const doc = ctnDocs.get(v.id);
-      if(doc && (doc.pagata || (doc.importo!=null && !doc.stima))) continue;   // pagata o scritta a mano: vale di piu' della stima
-      const { id, ...b } = base.find(x=>x.id===v.id);
-      await ctnWrite(id, { ...b, ...(doc || {}), importo: v.importo, stima: true });
-    }
+  if(e.kind==='versato'){
+    const n = k=>ctnNum(d[k], k==='contributi' ? 'Contributi INPS' : k==='crediti' ? 'Crediti' : 'Acconti') || 0;
+    await ctnSaveCfg({ versato: { ...st.versato, [e.id]: { contributi: n('contributi'), accInps: n('accInps'), accTasse: n('accTasse'), crediti: n('crediti') } } });
   }
   ctnEdit = null; renderMain();
 }
@@ -6892,9 +6951,9 @@ const ctnAct = {
     for(const m of st.movimenti.filter(x=>x.contenitore===id)) await ctnDel(m.id);
     await ctnSaveCfg({ contenitori: st.contenitori.filter(c=>c.id!==id) }); ctnEdit = null;
   },
-  newscad: ()=>{ ctnEdit = { kind:'scad' }; }, editscad: id=>{ ctnEdit = { kind:'scad', id }; }, stima: ()=>{ ctnEdit = { kind:'stima' }; },
+  newscad: ()=>{ ctnEdit = { kind:'scad' }; }, editscad: id=>{ ctnEdit = { kind:'scad', id }; }, versato: y=>{ ctnEdit = { kind:'versato', id: y }; },
   delscad: async id=>{ await ctnDel(id); ctnEdit = null; },
-  pay: async id=>{ const d = ctnDocs.get(id); await ctnWrite(id, { ...d, importoPrima: d.importo ?? null, importo: ctnImporto(d, ctnState().imp), pagata: todayISO() }); },
+  pay: async id=>{ const d = ctnDocs.get(id); await ctnWrite(id, { ...d, importoPrima: d.stima ? null : d.importo ?? null, importo: ctnImporto({ ...d, id }, ctnState()), pagata: todayISO() }); },
   unpay: async id=>{ const { importoPrima, ...d } = ctnDocs.get(id); await ctnWrite(id, { ...d, importo: importoPrima ?? null, pagata: '' }); },
   addyear: async y=>{ for(const { id, ...s } of ctnScadenzeAnno(y)) if(s.data >= todayISO() && !ctnDocs.has(id)) await ctnWrite(id, s); },
   close: async mese=>{
@@ -6929,11 +6988,13 @@ function bindCtn(main){
     const t = e.target, ds = t.dataset, num = ()=>ctnNum(t.value, t.getAttribute('aria-label') || 'importo', true);
     try{
       if(t.id==='ctnMese'){ ctnMese = t.value; t.blur(); renderMain(); }
+      else if(t.id==='ctnAnnoVers'){ ctnAnnoVers = t.value; t.blur(); renderMain(); }
       else if(t.id==='ctnFc'){ ctnConFc = t.checked; renderMain(); }
       else if(t.id==='ctnAnno'){ t.blur(); await ctnSaveCfg({ imp: { ...ctnState().imp, annoCasa: t.value } }); ctnRefresh(); }
       else if(ds.ctnQuota){ const v = num(), d = ctnDocs.get('m_'+ctnMese); await ctnWrite('m_'+ctnMese, { ...d, modifiche: { ...(d.modifiche || {}), [ds.ctnQuota]: v } }); ctnRefresh(); }
       else if(ds.ctnVoce){ const v = num(), c = ctnState().casa; await ctnSaveCfg({ casa: { ...c, modifiche: { ...c.modifiche, [ds.ctnVoce]: v } } }); ctnRefresh(); }
       else if(ds.ctnImp){
+        if(t.type==='month'){ await ctnSaveCfg({ imp: { ...ctnState().imp, [ds.ctnImp]: t.value } }); ctnRefresh(); return; }
         const v = num(); if(v < 0 || (!['minimale', 'maternita'].includes(ds.ctnImp) && v > 100)) throw new Error('Valore fuori misura.');
         await ctnSaveCfg({ imp: { ...ctnState().imp, [ds.ctnImp]: v } }); ctnRefresh();
       }

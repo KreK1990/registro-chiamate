@@ -324,6 +324,12 @@ Campi principali:
   serve per le scadenze (`ctnFabbisogno`). Enasarco gia' trattenuto dalla ditta. Case dal foglio Excel (`ctnReadSheet`:
   anni in riga 2, gruppo = riga con SOMMA in colonna B), divise per 12. "Chiudi il mese" fotografa le quote (`quote`):
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
+  **Versamenti dell'anno dopo** (`ctnAnno`, riquadro "Quanto verserai nel ..."): saldo e acconti stimati dalle fatture
+  dell'anno (piu' quelle attese se l'anno e' in corso), per cassa: l'imposta scala i contributi pagati nell'anno
+  (`versato[anno]` + scadenze INPS dell'anno) e l'Enasarco. `imp.commDal` = mese di iscrizione ai Commercianti: prima si va
+  in Gestione Separata (40%+40% di acconti solo se non si cambia gestione). Le scadenze senza importo prendono la stima
+  (`ctnImporto`). `imp.inizio`: i mesi prima contano per tasse e contributi ma non per i contenitori ("mesi passati").
+  Trascinando un .json si aggiungono i dati mancanti senza sovrascrivere (`ctnImport`).
   Collegata a Fatturazione: confronto fattura/totale del mese di competenza (`ctnConfronto`) e previsione a 6 mesi
   (`ctnPrevisione`: compenso del mese incassato il mese dopo, forecast solo con la spunta). Collection `contenitori`
   (nei backup), un documento per cosa (`config`, `m_YYYY-MM`, `s_*`, `v_*`), campi nel commento in testa al blocco.

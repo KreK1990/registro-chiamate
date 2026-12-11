@@ -2106,21 +2106,26 @@ const ctnTxt = page => page.evaluate(() => document.getElementById('ctnRoot').in
 await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', async () => {
   const r = await page.evaluate(() => {
     const f = (mese, lordo = 2002, enasarco = 170, bollo = 2) => ({ id: mese, lordo, enasarco, bollo, netto: round2(lordo - enasarco) });
-    const st = (o = {}) => ({ imp: { ...CTN_DEF }, contenitori: [...CTN_BASE, { id: 'x', nome: 'X', tipo: 'fisso', importo: 50, saldoIniziale: 0 }], casa: { anni: [], totali: {}, voci: [], modifiche: {} }, mesi: [], scadenze: [], movimenti: [], ...o });
+    const st = (o = {}) => ({ imp: { ...CTN_DEF }, contenitori: [...CTN_BASE, { id: 'x', nome: 'X', tipo: 'fisso', importo: 50, saldoIniziale: 0 }], casa: { anni: [], totali: {}, voci: [], modifiche: {} }, mesi: [], scadenze: [], movimenti: [], versato: {}, ...o });
     const mese = (m, o = {}) => ({ mese: m, fatture: [f(m)], ...o }), q = (s, k = 0) => Object.fromEntries(ctnCalc(s).mesi[k].righe.map(x => [x.c.id, x.quota]));
     const scad = (id, data, importo, contenitore = 'inps', o = {}) => ({ id, data, importo, contenitore, ...o });
     const rid = st(); rid.imp.riduzione = 35;
     const due = [scad('a', '2027-02-16', 1000), scad('b', '2027-06-30', 4000)];
     let saldo = 0, feb = 0; for (const m of ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']) { if (m === '2027-02') feb = saldo; saldo += ctnFabbisogno(st({ scadenze: due }), 'inps', m, saldo).serve; }
     const chiuso = st({ mesi: [mese('2026-12', { confermato: 'x', quote: { inps: 111, x: 50 } })], movimenti: [{ contenitore: 'x', importo: -20 }], scadenze: [scad('p', '2026-11-16', 30, 'inps', { pagata: '2026-11-16' })] });
+    // anno a meta': prima in Gestione Separata, da `commDal` ai Commercianti
+    const passaggio = commDal => { const s = st({ versato: { 2024: { contributi: 3000, accInps: 1000, accTasse: 0, crediti: 100 } }, mesi: [
+      { mese: '2024-04', fatture: [{ ...f('a', 10000, 0), competenza: '2024-03' }] }, { mese: '2024-09', fatture: [{ ...f('b', 20000, 1700), competenza: '2024-08' }] }] }); s.imp.commDal = commDal; return s; };
     const altalena = [{ ...f('2026-01', 6000, 510), mese: '2026-01' }, { ...f('2026-02', 1000, 85), mese: '2026-02' }], pm = ctnPerMese(altalena, CTN_DEF);
     return {
       fisso: round2(ctnInpsFisso(CTN_DEF)), ridotto: round2(ctnInpsFisso(rid.imp)), base: q(st({ mesi: [mese('2026-12')] })),
       rata: q(st({ mesi: [mese('2026-12')], scadenze: [scad('f', '2027-02-16', null, 'inps', { auto: true })] })),
       vuota: ctnFabbisogno(st({ scadenze: [scad('v', '2027-06-30', null)] }), 'inps', '2026-12', 0).serve,
       feb, saldo, chiuso: q(chiuso), saldi: ctnSaldi(chiuso),
-      somma: [...pm.values()].reduce((s, x) => s + x.inps, 0), tot: ctnMaturato(altalena, 2, CTN_DEF).inps,
-      stima: ctnStima(CTN_DEF, { anno: '2026', fatturato: 12012, mesi: 6, enasarco: 1020, fissi: 2305.82, accInps: 0, accTasse: 0 }),
+      somma: [...pm.values()].reduce((s, x) => s + x.inps, 0), tot: ctnMaturato(altalena, CTN_DEF).inps,
+      anno: ctnAnno(passaggio('2024-07'), 2024), soloGs: ctnAnno(passaggio('2099-01'), 2024), vuoto: ctnAnno(st(), 2024),
+      daStima: ctnImporto({ id: 's_saldo-tasse-2025', importo: null }, passaggio('2024-07')), aMano: ctnImporto({ id: 's_saldo-tasse-2025', importo: 5 }, passaggio('2024-07')),
+      storico: (() => { const s = st({ mesi: [mese('2026-11'), mese('2026-12')] }); s.imp.inizio = '2026-12'; return ctnCalc(s).mesi.map(m => [m.storico, m.acc > 100]); })(),
       date: ctnScadenzeAnno('2027').map(s => s.data),
     };
   });
@@ -2133,7 +2138,11 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.chiuso.inps === 111 && r.chiuso.tasse === 0, 'il mese chiuso non si ricalcola: ' + JSON.stringify(r.chiuso));
   expect(r.saldi.inps === 81 && r.saldi.x === 30, 'saldi: ' + JSON.stringify(r.saldi));
   expect(r.somma >= r.tot - 0.01, 'mesi alti e bassi: ' + r.somma + ' < ' + r.tot);
-  expect(Math.abs(r.stima[0].importo - (12012 * 0.62 - 2305.82 - 1020) * 0.15 * 1.5) < 0.02, 'stima del saldo: ' + JSON.stringify(r.stima));
+  expect(Math.abs(r.anno.tasse - 2085) < 0.01 && r.anno['saldo-tasse'] === 3027.5 && r.anno['acconto-tasse'] === 1042.5, 'imposta: scala i contributi pagati: ' + JSON.stringify(r.anno));
+  expect(r.anno['saldo-inps'] === 1716.47 && r.anno['acconto-inps'] === 366.71, 'INPS con passaggio ai Commercianti: ' + JSON.stringify(r.anno));
+  expect(r.soloGs.ecc === 0 && r.soloGs['saldo-inps'] === 5788.63 && r.soloGs['acconto-inps'] === 1939.61, 'solo Gestione Separata: ' + JSON.stringify(r.soloGs));
+  expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
+  expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
 });
 
@@ -2181,10 +2190,11 @@ await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura
   // scadenze: aggiunta, stima, pagata, annullata
   await page.click('[data-ctn=addyear][data-id="' + (year + 1) + '"]');
   await page.waitForFunction(y => ctnState().scadenze.filter(s => s.data.startsWith(String(y))).length === 8, year + 1);
-  await page.click('[data-ctn=stima]');
-  await page.fill('#ctnForm [name=mesi]', '6'); await page.fill('#ctnForm [name=fatturato]', '12.012'); await page.fill('#ctnForm [name=fissi]', '2.305,82');
-  await page.click('#ctnForm [type=submit]');
-  await page.waitForFunction(y => (ctnDocs.get('s_saldo-tasse-' + y) || {}).importo > 0, year + 1);
+  await page.waitForFunction(y => ctnState().scadenze.length && ctnImporto(ctnState().scadenze.find(s => s.id === 's_saldo-tasse-' + y), ctnState()) > 0, year + 1);
+  expect(/Quanto verserai nel/.test(await ctnTxt(page)), 'riquadro dei versamenti');
+  await page.click('[data-ctn=versato]');
+  await page.fill('#ctnForm [name=crediti]', '10,50'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => Object.values(ctnState().versato).some(v => v.crediti === 10.5) && !document.getElementById('ctnForm'));
   const s4 = 's_fisso4-' + (year + 1), inps = await page.evaluate(() => ctnSaldi(ctnState()).inps);
   await page.click(`[data-ctn=pay][data-id="${s4}"]`);
   await page.waitForFunction(([a, s]) => Math.abs(ctnSaldi(ctnState()).inps - (a - 1152.91)) < 0.01 && ctnDocs.get(s).pagata, [inps, s4]);
@@ -2203,9 +2213,13 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await ctnDrop(page, 'dati.json', '{"altro":1}');
   await page.waitForFunction(() => /Non letto/.test(document.getElementById('ctnRoot').innerText));
   await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [{ id: 'm_2026-12', tipo: 'mese', mese: '2026-12', modifiche: {}, fatture: [{ id: 'a', numero: 'X', data: '2026-12-01', competenza: '2026-11', lordo: 2002, enasarco: 170, bollo: 2, netto: 1832 }] }] }));
-  await page.waitForFunction(() => /Dati trasferiti/.test(document.getElementById('ctnRoot').innerText));
-  await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [{ id: 'config', tipo: 'config' }] }));
-  await page.waitForFunction(() => /non importo per non sovrascriverli/.test(document.getElementById('ctnRoot').innerText));
+  await page.waitForFunction(() => /Dati aggiunti/.test(document.getElementById('ctnRoot').innerText));
+  const giaDentro = { id: 'm_2026-12', tipo: 'mese', mese: '2026-12', fatture: [{ id: 'z', numero: 'X', data: '2026-12-01', lordo: 1 }] };
+  await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [giaDentro] }));
+  await page.waitForFunction(() => /non ho cambiato niente/.test(document.getElementById('ctnRoot').innerText));
+  await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [giaDentro, { id: 'config', tipo: 'config', imp: { inizio: '2026-12' }, versato: { 2025: { crediti: 7 } } }, { id: 'm_2026-11', tipo: 'mese', mese: '2026-11', fatture: [{ id: 'b', numero: 'W', data: '2026-11-03', lordo: 1002, enasarco: 85, bollo: 2, netto: 917 }] }] }));
+  await page.waitForFunction(() => /Dati aggiunti/.test(document.getElementById('ctnRoot').innerText) && /Fatture dei mesi passati \(1\)/.test(document.getElementById('ctnRoot').innerText));
+  expect((await ctnDoc(page, 'm_2026-12')).fatture.length === 1 && (await ctnDoc(page, 'm_2026-12')).fatture[0].lordo === 2002, 'una fattura già registrata non va toccata');
   // foglio: due case, con il totale in cima
   await page.evaluate(async () => {
     await loadXLSX();
@@ -2215,7 +2229,7 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
     await ctnTakeFiles([new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], 'spese.xlsx')]);
   });
   await page.waitForFunction(() => /Foglio letto: 3 voci/.test(document.getElementById('ctnRoot').innerText));
-  const q = await page.evaluate(() => Object.fromEntries(ctnCalc(ctnState()).mesi[0].righe.map(r => [r.c.nome, r.quota])));
+  const q = await page.evaluate(() => Object.fromEntries(ctnCalc(ctnState()).mesi.find(m => !m.storico).righe.map(r => [r.c.nome, r.quota])));
   expect(q['Casa Mare'] === 100 && q['Casa Monte'] === 100, 'spese di casa al mese: ' + JSON.stringify(q));
   expect(!/controlla il file Excel/.test(await ctnTxt(page)), 'il totale del foglio torna');
   // correzione a mano di una voce e ritorno al foglio
