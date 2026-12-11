@@ -261,6 +261,7 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);background:var(--panel);border:1px solid var(--border);margin-bottom:18px;}
 .ctn-resta{background:var(--accent);color:var(--on-accent);padding:22px 24px;display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:13.5px;}
 .ctn-resta.sotto{background:var(--danger);}
+.ctn-resta-act{display:flex;flex-wrap:wrap;gap:0 8px;}
 .ctn-resta strong{font-family:var(--serif);font-size:clamp(34px,4.6vw,52px);line-height:1.1;}
 .ctn-resta .btn{align-self:flex-start;margin-top:10px;background:var(--panel);color:var(--accent);border-color:var(--panel);}
 .ctn-conto{padding:14px 20px;font-size:13.5px;}
@@ -6501,7 +6502,7 @@ function bindFatt(main){
 //   incassi {mese di competenza: mese di incasso}, contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
 //   casa {anni, totali, voci [{gruppo, voce, importi{anno}, mesi{anno: 12 importi}}], modifiche {chiave: euro}, lettoIl}}
 // - 'm_YYYY-MM' tipo 'mese' {mese (di incasso), fatture [{id, numero, data, competenza, lordo, enasarco, bollo, netto}],
-//   confermato, quote {contenitore: euro} (fotografia alla chiusura), modifiche {contenitore: euro}}
+//   confermato, saltato (mese chiuso senza accantonare: quote a zero), quote {contenitore: euro} (fotografia alla chiusura), modifiche {contenitore: euro}}
 // - 'u_...' tipo 'uscita' {data, genere f24|altro|incasso (differenza sul netto della fattura), importo, nota}: soldi usciti davvero,
 //   solo per la tabella mese per mese (gli F24 delle scadenze pagate ci sono gia')
 // - 's_...' tipo 'scadenza' {nome, data, contenitore, importo|null, auto (rata INPS fissa), stima, pagata}
@@ -6632,7 +6633,7 @@ function ctnNoleggio(fatt, i){ return round2(new Set(fatt.filter(f=>f.enasarco >
 // Il quadro completo; `extra` = fatture previste (non registrate), per la previsione dei mesi prossimi.
 function ctnCalc(st, extra = []){
   const ff = [...st.mesi.flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese }))), ...extra];
-  const mat = ctnPerMese(ff, st.imp), saldi = ctnSaldi(st), run = { ...saldi }, gruppi = {};
+  const mat = ctnPerMese(ff, st.imp), saldi = ctnSaldi(st), run = { ...saldi }, gruppi = {}, arr = {};
   ctnVoci(st).forEach(v=>gruppi[v.gruppo] = (gruppi[v.gruppo] || 0) + v.mensile);
   const mesi = [...mat.keys()].sort().map(mese=>{
     const fatt = ff.filter(f=>f.mese===mese), doc = st.mesi.find(m=>m.mese===mese) || {}, storico = mese < st.imp.inizio, chiuso = storico || !!doc.confermato, tot = k=>round2(fatt.reduce((s,f)=>s+(f[k] || 0), 0));
@@ -6642,16 +6643,20 @@ function ctnCalc(st, extra = []){
         const base = mat.get(mese)[c.tipo] + (c.tipo==='tasse' ? tot('bollo') : 0), f = ctnFabbisogno(st, c.id, mese, run[c.id]);
         calc = Math.max(base, f.serve); motivo = f.serve > base ? 'per arrivare pronto al '+fmtDate(f.quale.data) : 'maturato sulle fatture del mese';
       } else if(c.tipo==='casa'){ calc = gruppi[c.gruppo] || 0; motivo = 'media mensile delle spese di casa'; }
-      else { calc = Number(c.importo) || 0; motivo = 'fisso ogni mese'; }
+      else {   // quota fissa: quello che manca dai mesi prima si recupera entro dicembre
+        const rec = round2((arr[c.id] || 0) / (13 - +mese.slice(5)));
+        calc = (Number(c.importo) || 0) + rec; motivo = rec > 0 ? `fisso ogni mese, più ${fmtEuro(rec)} di recupero` : 'fisso ogni mese';
+      }
       calc = round2(calc);
       const mano = (doc.modifiche || {})[c.id];
       const quota = round2(chiuso ? (doc.quote || {})[c.id] || 0 : mano!=null ? mano : calc);
       if(!chiuso) run[c.id] += quota;
+      if(c.tipo==='fisso' && !storico && (!chiuso || c.id in (doc.quote || {}))) arr[c.id] = Math.max(0, round2((arr[c.id] || 0) + (Number(c.importo) || 0) - quota));
       return { c, quota, calc, motivo, mano: !chiuso && mano!=null };
     });
     const noleggio = storico ? 0 : doc.confermato && doc.noleggio!=null ? doc.noleggio : ctnNoleggio(fatt, st.imp);
     const netto = tot('netto'), acc = round2(righe.reduce((s,r)=>s+r.quota, 0));
-    return { mese, chiuso, storico, fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, noleggio, acc, resta: round2(netto - noleggio - acc), prevista: fatt.every(f=>f.prevista) };
+    return { mese, chiuso, storico, saltato: !!(doc.confermato && doc.saltato), fatt, righe, lordo: tot('lordo'), enasarco: tot('enasarco'), netto, noleggio, acc, resta: round2(netto - noleggio - acc), prevista: fatt.every(f=>f.prevista) };
   });
   const disp = { ...saldi };
   const scadenze = st.scadenze.map(s=>{
@@ -6926,16 +6931,16 @@ function ctnMeseHtml(q, m){
   const sotto = m.resta < 0;
   return `${q.mesi.length > 1 ? `<select id="ctnMese" style="width:auto;margin-bottom:10px;" aria-label="Mese">${q.mesi.slice().reverse().map(x=>`<option value="${x.mese}" ${x.mese===m.mese ? 'selected' : ''}>${monthLabel(x.mese)}${x.chiuso ? ' · chiuso' : ''}</option>`).join('')}</select>` : ''}
   <div class="ctn-hero">
-    <div class="ctn-resta ${sotto ? 'sotto' : ''}"><div>${monthLabel(m.mese).replace(/^./, s=>s.toUpperCase())}: ${sotto ? 'ti mancano' : 'ti resta pulito'}</div><strong>${fmtEuro(Math.abs(m.resta))}</strong>
-      <div>${sotto ? `Il netto non copre ${m.noleggio ? 'l\'auto e ' : ''}tutti i contenitori.` : `dopo ${m.noleggio ? 'l\'auto e ' : 'aver riempito '}tutti i contenitori`}</div>
-      ${m.chiuso ? ctnBtn('reopen', 'Riapri il mese', m.mese) : m.fatt.some(f=>f.prevista) ? '<div>Potrai chiudere il mese quando registri la fattura prevista.</div>' : ctnBtn('close', 'Ho accantonato, chiudi il mese', m.mese)}</div>
+    <div class="ctn-resta ${sotto ? 'sotto' : ''}"><div>${monthLabel(m.mese).replace(/^./, s=>s.toUpperCase())}: ${m.saltato ? 'mese saltato' : sotto ? 'ti mancano' : 'ti resta pulito'}</div><strong>${fmtEuro(Math.abs(m.resta))}</strong>
+      <div>${m.saltato ? 'non messi da parte: tasse e contributi si ricalcolano sui mesi che restano' : sotto ? `Il netto non copre ${m.noleggio ? 'l\'auto e ' : ''}tutti i contenitori.` : `dopo ${m.noleggio ? 'l\'auto e ' : 'aver riempito '}tutti i contenitori`}</div>
+      ${m.chiuso ? ctnBtn('reopen', 'Riapri il mese', m.mese) : m.fatt.some(f=>f.prevista) ? '<div>Potrai chiudere il mese quando registri la fattura prevista.</div>' : `<div class="ctn-resta-act">${ctnBtn('close', 'Ho accantonato, chiudi il mese', m.mese)}${ctnBtn('skip', 'Questo mese non accantono', m.mese)}</div>`}</div>
     <div class="ctn-conto">${m.fatt.map(f=>{ const k = f.prevista ? null : ctnConfronto(f); if(f.prevista) return `<div><span>Fattura prevista<small>compenso di ${monthLabel(f.competenza)}, da Fatturazione</small></span><span>${fmtEuro(f.lordo)}</span></div>`;
       return `<div><span>${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}${f.competenza ? `<small>compenso di ${monthLabel(f.competenza)}</small>` : ''}${k ? `<small class="${k.ok ? '' : 'pdf-warn'}">${k.ok ? `come in Fatturazione di ${monthLabel(f.competenza)}` : `in Fatturazione ${monthLabel(f.competenza)} vale ${fmtEuro(k.atteso)}: ${fmtEuro(Math.abs(k.diff))} in ${k.diff > 0 ? 'più' : 'meno'} qui`}</small>` : ''}</span><span>${fmtEuro(f.lordo)}</span></div>`; }).join('')}
       <div><span>Enasarco, già trattenuto dalla ditta</span><span>−${fmtEuro(m.enasarco)}</span></div>
       <div class="tot"><span>Arriva sul conto</span><span>${fmtEuro(m.netto)}</span></div>
       ${m.noleggio ? `<div><span>Noleggio auto, da restituire alla ditta</span><span>−${fmtEuro(m.noleggio)}</span></div>` : ''}
-      <div><span>Da mettere nei contenitori</span><span>−${fmtEuro(m.acc)}</span></div>
-      <div class="tot"><span>Pulito</span><span>${fmtEuro(m.resta)}</span></div></div>
+      <div><span>${m.saltato ? 'Messi nei contenitori' : 'Da mettere nei contenitori'}</span><span>${m.acc ? '−' : ''}${fmtEuro(m.acc)}</span></div>
+      <div class="tot"><span>${m.saltato ? 'Rimasto sul conto' : 'Pulito'}</span><span>${fmtEuro(m.resta)}</span></div></div>
   </div>`;
 }
 function ctnProssHtml(st, p, insieme){
@@ -7185,7 +7190,11 @@ const ctnAct = {
     const m = ctnCalc(ctnState()).mesi.find(x=>x.mese===mese); if(!m) return;
     await ctnWrite('m_'+mese, { ...ctnDocs.get('m_'+mese), quote: Object.fromEntries(m.righe.map(r=>[r.c.id, r.quota])), noleggio: m.noleggio, confermato: todayISO() });
   },
-  reopen: async mese=>{ const { quote, confermato, noleggio, ...d } = ctnDocs.get('m_'+mese); await ctnWrite('m_'+mese, { ...d, modifiche: {} }); },
+  skip: async mese=>{
+    const m = ctnCalc(ctnState()).mesi.find(x=>x.mese===mese); if(!m) return;
+    await ctnWrite('m_'+mese, { ...ctnDocs.get('m_'+mese), quote: Object.fromEntries(m.righe.map(r=>[r.c.id, 0])), noleggio: m.noleggio, saltato: true, confermato: todayISO() });
+  },
+  reopen: async mese=>{ const { quote, confermato, noleggio, saltato, ...d } = ctnDocs.get('m_'+mese); await ctnWrite('m_'+mese, { ...d, modifiche: {} }); },
   resetq: async id=>{ const d = ctnDocs.get('m_'+ctnMese), mod = { ...(d.modifiche || {}) }; delete mod[id]; await ctnWrite('m_'+ctnMese, { ...d, modifiche: mod }); },
   resetv: async k=>{ const c = ctnState().casa, mod = { ...c.modifiche }; delete mod[k]; await ctnSaveCfg({ casa: { ...c, modifiche: mod } }); },
   delmov: id=>ctnDel(id),

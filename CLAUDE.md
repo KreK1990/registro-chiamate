@@ -327,6 +327,8 @@ Campi principali:
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
   **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
   Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.
+  **Mese saltato** (`skip`, campo `saltato`): chiude con quote a zero; tasse e INPS si ricalcolano da sole (`ctnFabbisogno`),
+  le quote fisse si recuperano in parti uguali entro dicembre, le spese di casa no.
   **F24** (`ctnParseF24`, `ctnParseAvviso`): PDF dell'F24 o avviso INPS -> modulo da confermare -> prende il posto della
   stima piu' vicina (`ctnStimaVicina`) o diventa una scadenza nuova; se gia' scaduto va in `u_...`. **Rate**: saldo e
   1° acconto divisi (`s_saldo-...` + `-r2`, `-r3`, campo `rate`: `ctnImporto` divide la stima).

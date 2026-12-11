@@ -2163,6 +2163,13 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
           ctnDateRate('2027-07-20', 3).join(' '), ctnDateRate('2027-06-30', 3).join(' ')].join('|');
       })(),
       rate: (() => { const s = st({ mesi: [mese('2026-12')] }); const tutto = ctnImporto({ id: 's_saldo-tasse-2027', importo: null }, s), terzo = ctnImporto({ id: 's_saldo-tasse-2027-r2', importo: null, rate: 3 }, s); return tutto > 0 && Math.abs(tutto - terzo * 3) < 0.02; })(),
+      saltato: (() => {
+        const due = [scad('a', '2027-02-16', 1000), scad('b', '2027-06-30', 4000)], quote = { inps: 0, tasse: 0, x: 0 };
+        const s = st({ scadenze: due, mesi: [mese('2026-12', { confermato: 'x', saltato: true, quote }), mese('2027-01'), mese('2027-02')] }), c = ctnCalc(s).mesi;
+        const v = (m, id) => m.righe.find(r => r.c.id === id).quota;
+        const meta = st({ mesi: [mese('2026-06', { confermato: 'x', quote: { x: 20 } }), mese('2026-07', { confermato: 'x', quote: { x: 80 } }), mese('2026-08')] });
+        return [c[0].saltato, c[0].acc, v(c[1], 'inps'), v(c[1], 'x'), v(c[2], 'x'), v(ctnCalc(meta).mesi[2], 'x')].join('|');
+      })(),
       noleggio: (() => {
         const a = { ...f('2026-12'), competenza: '2026-11', enasarco: 100 }, n = (o, imp = {}) => { const s = st({ mesi: [mese('2026-12', { fatture: o })] }); Object.assign(s.imp, { noleggio: 122 }, imp); const m = ctnCalc(s).mesi[0]; return [m.noleggio, round2(m.netto - m.noleggio - m.acc - m.resta)]; };
         return [n([a]), n([a, { ...a }]), n([a, { ...a, competenza: '2026-12' }]), n([{ ...a, enasarco: 0 }]), n([a], { noleggio: 0 }), n([a], { inizio: '2027-01' })];
@@ -2192,6 +2199,7 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.pross, 'prossima fattura da Fatturazione');
   expect(r.f24 === '1200.5|100|1|3||false|08-20|0|true|0|1|1000.1|2027-02-16|ok|v|w||y||2027-09-16|2027-06-30|2027-07-20 2027-08-20 2027-09-16|2027-06-30 2027-07-16 2027-08-20', 'lettura F24: ' + r.f24);
   expect(r.rate, 'stima divisa in rate');
+  expect(r.saltato === 'true|0|1000|54.17|54.17|50', 'mese saltato e recupero: ' + r.saltato);
   expect(r.accantonato.join('|') === '09 1752 122 100 0 1530 1530|10 0 0 250 0 -250 1280|11 1832 122 550 390 770 2050|12 1832 122 150 0 1560 3610', 'accantonato mese per mese: ' + r.accantonato.join('|'));
   expect(JSON.stringify(r.noleggio) === '[[122,0],[122,0],[244,0],[0,0],[0,0],[0,0]]', 'noleggio auto: ' + JSON.stringify(r.noleggio));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
@@ -2243,6 +2251,12 @@ await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura
   await page.waitForFunction(() => document.querySelectorAll('.ctn-box').length >= 3 && !document.getElementById('ctnForm'));
   expect(!(await page.$('.ctn-box b')), 'il nome va mostrato come testo');
   const id = await page.evaluate(() => ctnState().contenitori[2].id);
+  // mese saltato: quote a zero, poi si riapre
+  await page.click('[data-ctn=skip]');
+  await page.waitForFunction(() => /mese saltato/.test(document.querySelector('.ctn-hero').innerText) && ctnDocs.get('m_2026-12').saltato && Object.values(ctnDocs.get('m_2026-12').quote).every(v => v === 0));
+  await page.click('[data-ctn=reopen]');
+  await page.waitForSelector('[data-ctn=close]');
+  expect(!(await ctnDoc(page, 'm_2026-12')).saltato, 'riaprendo il mese non e\' piu\' saltato');
   await page.fill(`[data-ctn-quota="${id}"]`, '70,50');
   await page.click('[data-ctn=close]');
   await page.waitForFunction(() => /Riapri il mese/.test(document.getElementById('ctnRoot').innerText));
