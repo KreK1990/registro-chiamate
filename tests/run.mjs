@@ -175,7 +175,7 @@ console.log('Registro Chiamate - controlli automatici');
 let { ctx, page } = await openApp();
 
 await test('tutte le pagine si aprono senza errori', async () => {
-  const views = ['agenda', 'contactsList', 'call', 'followup', 'appt', 'projects', 'map', 'forecast', 'table', 'dashboard', 'settings', 'portal', 'dups', 'new', 'import', 'projectForm', 'segnalati', 'noMeet', 'avanz', 'prospect'];
+  const views = ['agenda', 'contactsList', 'call', 'followup', 'appt', 'projects', 'map', 'forecast', 'table', 'dashboard', 'settings', 'portal', 'dups', 'new', 'import', 'projectForm', 'segnalati', 'noMeet', 'avanz', 'prospect', 'contenitori'];
   for (const v of views) {
     const txt = await show_(page, v);
     await settle(page);
@@ -415,7 +415,7 @@ await ctx.close();
 await page.evaluate(() => new Promise(r => navigator.geolocation.getCurrentPosition(r, r, { timeout: 5000 })));
 await test('telefono: nessuna pagina piu\' larga dello schermo', async () => {
   const bad = [];
-  const pages = [['agenda'], ['contactsList'], ['call'], ['detail', "selectedId='c1'"], ['projects'], ['projectDetail', "selectedProjectId='p1'"], ['forecast'], ['dashboard'], ['settings'], ['portal'], ['table'], ['appt'], ['followup'], ['dashboard', "dashboardDrilldown=null; dashboardSubView='report'"], ['map'], ['deliveries', "delTab='fatt'"], ['deliveries', "delTab='consegne'"], ['regali'], ['segnalati'], ['sop', "sopEdit={ id:'new', prefill:{}, back:{ view:'appt', tab:'navAppt' } }"], ['rete']];
+  const pages = [['agenda'], ['contenitori'], ['contactsList'], ['call'], ['detail', "selectedId='c1'"], ['projects'], ['projectDetail', "selectedProjectId='p1'"], ['forecast'], ['dashboard'], ['settings'], ['portal'], ['table'], ['appt'], ['followup'], ['dashboard', "dashboardDrilldown=null; dashboardSubView='report'"], ['map'], ['deliveries', "delTab='fatt'"], ['deliveries', "delTab='consegne'"], ['regali'], ['segnalati'], ['sop', "sopEdit={ id:'new', prefill:{}, back:{ view:'appt', tab:'navAppt' } }"], ['rete']];
   for (const [v, extra] of pages) {
     await show_(page, v, extra || '');
     await settle(page);
@@ -2078,6 +2078,170 @@ await test('rete di collaborazioni: commesse, portale, collegamento a mano, oppo
   await page.click('#collabCard [data-collab-del]');
   await page.click('#collabCard [data-collab-del-yes]');
   await page.waitForFunction(() => !window.__fake.docs('collegamenti').length);
+});
+
+// Contenitori: archivio nuovo, schermo largo
+await ctx.close();
+({ ctx, page } = await openApp());
+// ---------- Contenitori ----------
+// Fattura finta con la stessa forma del PDF vero; nomi e importi sono inventati (repository pubblico).
+function fakeInvoicePdf({ num = 'X 1/26', data = '01/12/2026', mese = 'Novembre', tot = '2.002,00', ena = '-170,00', net = '1.832,00' } = {}) {
+  const lines = ['FATTURA', `nr. ${num} del ${data}`, 'FORNITORE CLIENTE', `1 Provvigioni mese di ${mese} come da contratto`, 'Ritenuta previdenziale \\(ENASARCO\\), Aliquota ritenuta 8.50% su 100%',
+    'Importo 2,00 : Imposta di bollo assolta in modo virtuale', `Totale documento ${tot}`, `Ritenuta previdenziale \\(ENASARCO\\) ${ena}`, `Netto a pagare ${net}`];
+  const st = 'BT /F1 12 Tf 14 TL 50 700 Td ' + lines.map(x => `(${x}) Tj T*`).join(' ') + ' ET';
+  const obj = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    `<</Length ${st.length}>>stream\n${st}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+  let p = '%PDF-1.4\n'; const off = [];
+  obj.forEach((x, i) => { off.push(p.length); p += `${i + 1} 0 obj${x}endobj\n`; });
+  const xr = p.length;
+  return p + 'xref\n0 6\n0000000000 65535 f \n' + off.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`;
+}
+const ctnDrop = (page, name, body) => page.evaluate(([name, body]) => {
+  const dt = new DataTransfer(); dt.items.add(new File([body], name));
+  document.querySelector('[data-ctn-drop]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+}, [name, body]);
+const ctnDoc = (page, id) => page.evaluate(id => window.__fake.docs('contenitori').find(d => d.id === id), id);
+const ctnTxt = page => page.evaluate(() => document.getElementById('ctnRoot').innerText);
+
+await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', async () => {
+  const r = await page.evaluate(() => {
+    const f = (mese, lordo = 2002, enasarco = 170, bollo = 2) => ({ id: mese, lordo, enasarco, bollo, netto: round2(lordo - enasarco) });
+    const st = (o = {}) => ({ imp: { ...CTN_DEF }, contenitori: [...CTN_BASE, { id: 'x', nome: 'X', tipo: 'fisso', importo: 50, saldoIniziale: 0 }], casa: { anni: [], totali: {}, voci: [], modifiche: {} }, mesi: [], scadenze: [], movimenti: [], ...o });
+    const mese = (m, o = {}) => ({ mese: m, fatture: [f(m)], ...o }), q = (s, k = 0) => Object.fromEntries(ctnCalc(s).mesi[k].righe.map(x => [x.c.id, x.quota]));
+    const scad = (id, data, importo, contenitore = 'inps', o = {}) => ({ id, data, importo, contenitore, ...o });
+    const rid = st(); rid.imp.riduzione = 35;
+    const due = [scad('a', '2027-02-16', 1000), scad('b', '2027-06-30', 4000)];
+    let saldo = 0, feb = 0; for (const m of ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']) { if (m === '2027-02') feb = saldo; saldo += ctnFabbisogno(st({ scadenze: due }), 'inps', m, saldo).serve; }
+    const chiuso = st({ mesi: [mese('2026-12', { confermato: 'x', quote: { inps: 111, x: 50 } })], movimenti: [{ contenitore: 'x', importo: -20 }], scadenze: [scad('p', '2026-11-16', 30, 'inps', { pagata: '2026-11-16' })] });
+    const altalena = [{ ...f('2026-01', 6000, 510), mese: '2026-01' }, { ...f('2026-02', 1000, 85), mese: '2026-02' }], pm = ctnPerMese(altalena, CTN_DEF);
+    return {
+      fisso: round2(ctnInpsFisso(CTN_DEF)), ridotto: round2(ctnInpsFisso(rid.imp)), base: q(st({ mesi: [mese('2026-12')] })),
+      rata: q(st({ mesi: [mese('2026-12')], scadenze: [scad('f', '2027-02-16', null, 'inps', { auto: true })] })),
+      vuota: ctnFabbisogno(st({ scadenze: [scad('v', '2027-06-30', null)] }), 'inps', '2026-12', 0).serve,
+      feb, saldo, chiuso: q(chiuso), saldi: ctnSaldi(chiuso),
+      somma: [...pm.values()].reduce((s, x) => s + x.inps, 0), tot: ctnMaturato(altalena, 2, CTN_DEF).inps,
+      stima: ctnStima(CTN_DEF, { anno: '2026', fatturato: 12012, mesi: 6, enasarco: 1020, fissi: 2305.82, accInps: 0, accTasse: 0 }),
+      date: ctnScadenzeAnno('2027').map(s => s.data),
+    };
+  });
+  expect(r.fisso === 4611.64, 'INPS fisso 2026: ' + r.fisso);
+  expect(r.ridotto === 3000.17, 'riduzione 35%: ' + r.ridotto);
+  expect(r.base.inps === 384.3 && r.base.tasse === 105.04 && r.base.x === 50, 'quote del mese: ' + JSON.stringify(r.base));
+  expect(r.rata.inps === 576.46, 'rata INPS divisa sui mesi: ' + JSON.stringify(r.rata));
+  expect(r.vuota === 0, 'una scadenza senza importo non deve contare');
+  expect(r.feb >= 999.99 && r.saldo >= 4999.99, 'accantonando si deve arrivare pronti: ' + r.feb + ' / ' + r.saldo);
+  expect(r.chiuso.inps === 111 && r.chiuso.tasse === 0, 'il mese chiuso non si ricalcola: ' + JSON.stringify(r.chiuso));
+  expect(r.saldi.inps === 81 && r.saldi.x === 30, 'saldi: ' + JSON.stringify(r.saldi));
+  expect(r.somma >= r.tot - 0.01, 'mesi alti e bassi: ' + r.somma + ' < ' + r.tot);
+  expect(Math.abs(r.stima[0].importo - (12012 * 0.62 - 2305.82 - 1020) * 0.15 * 1.5) < 0.02, 'stima del saldo: ' + JSON.stringify(r.stima));
+  expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
+});
+
+await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura del mese, saldi', async () => {
+  await show_(page, 'agenda');
+  expect(await page.evaluate(() => document.getElementById('navCtn').classList.contains('hidden')), 'la voce di menu deve essere nascosta');
+  await show_(page, 'settings');
+  await page.click('#ctnToggle');
+  await page.waitForFunction(() => !document.getElementById('navCtn').classList.contains('hidden') && window.__fake.docs('settings')[0].contenitori.attivo === true);
+  await page.evaluate(() => { fatture.set('2026-11', { id: '2026-11', stato: 'emessa', totale: 2100, righe: [], voci: [] }); });
+  await page.click('#navCtn');
+  await page.waitForSelector('#ctnRoot');
+  // PDF trascinato
+  await ctnDrop(page, 'fattura.pdf', fakeInvoicePdf());
+  await page.waitForSelector('#ctnForm [name=lordo]');
+  const f = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#ctnForm [name]')].map(x => [x.name, x.value])));
+  expect(f.numero === 'X 1/26' && f.data === '2026-12-01' && f.mese === '2026-12' && f.competenza === '2026-11' && f.lordo === '2.002,00' && f.enasarco === '170,00' && f.bollo === '2,00', 'dati letti: ' + JSON.stringify(f));
+  expect(!(await page.$('#ctnForm .fatt-warn')), 'avviso inatteso nella fattura letta');
+  await page.fill('#ctnForm [name=lordo]', 'abc'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => /serve un numero/.test(document.getElementById('ctnErr').textContent));
+  await page.fill('#ctnForm [name=lordo]', '2.002'); await page.click('#ctnForm [type=submit]');
+  await page.waitForSelector('.ctn-resta');
+  expect((await ctnDoc(page, 'm_2026-12')).fatture[0].lordo === 2002, '"2.002" deve valere duemiladue');
+  expect(/in Fatturazione novembre 2026 vale\s*2\.100,00/.test((await ctnTxt(page)).replace(/ /g, ' ')), 'confronto con Fatturazione:\n' + (await ctnTxt(page)).slice(0, 800));
+  // stessa fattura due volte
+  await ctnDrop(page, 'fattura.pdf', fakeInvoicePdf());
+  await page.waitForSelector('#ctnForm'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => /già registrata/.test(document.getElementById('ctnErr').textContent));
+  await page.click('[data-ctn=cancel]');
+  // nuovo contenitore, quota cambiata a mano e subito chiusura del mese
+  await page.click('[data-ctn=newcont]');
+  await page.fill('#ctnForm [name=nome]', 'Vacanze <b>'); await page.fill('#ctnForm [name=importo]', '50'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => document.querySelectorAll('.ctn-box').length >= 3 && !document.getElementById('ctnForm'));
+  expect(!(await page.$('.ctn-box b')), 'il nome va mostrato come testo');
+  const id = await page.evaluate(() => ctnState().contenitori[2].id);
+  await page.fill(`[data-ctn-quota="${id}"]`, '70,50');
+  await page.click('[data-ctn=close]');
+  await page.waitForFunction(() => /Riapri il mese/.test(document.getElementById('ctnRoot').innerText));
+  const m = await ctnDoc(page, 'm_2026-12');
+  expect(m.quote[id] === 70.5 && m.confermato, 'quote salvate alla chiusura: ' + JSON.stringify(m));
+  // spesa dal contenitore
+  await page.click(`[data-ctn=mov][data-id="${id}"]`);
+  await page.fill('#ctnForm [name=importo]', '20,50'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(id => ctnSaldi(ctnState())[id] === 50, id);
+  // scadenze: aggiunta, stima, pagata, annullata
+  await page.click('[data-ctn=addyear][data-id="' + (year + 1) + '"]');
+  await page.waitForFunction(y => ctnState().scadenze.filter(s => s.data.startsWith(String(y))).length === 8, year + 1);
+  await page.click('[data-ctn=stima]');
+  await page.fill('#ctnForm [name=mesi]', '6'); await page.fill('#ctnForm [name=fatturato]', '12.012'); await page.fill('#ctnForm [name=fissi]', '2.305,82');
+  await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(y => (ctnDocs.get('s_saldo-tasse-' + y) || {}).importo > 0, year + 1);
+  const s4 = 's_fisso4-' + (year + 1), inps = await page.evaluate(() => ctnSaldi(ctnState()).inps);
+  await page.click(`[data-ctn=pay][data-id="${s4}"]`);
+  await page.waitForFunction(([a, s]) => Math.abs(ctnSaldi(ctnState()).inps - (a - 1152.91)) < 0.01 && ctnDocs.get(s).pagata, [inps, s4]);
+  await page.click(`[data-ctn=unpay][data-id="${s4}"]`);
+  await page.waitForFunction(([a, s]) => ctnSaldi(ctnState()).inps === a && ctnDocs.get(s).importo === null, [inps, s4]);
+  // fattura eliminata: conferma nella pagina
+  await page.click('[data-ctn=editfatt]');
+  await page.click('[data-ctn=ask][data-id=delfatt]'); await page.click('[data-ctn=delfatt]');
+  await page.waitForFunction(() => !window.__fake.docs('contenitori').some(d => d.id === 'm_2026-12'));
+});
+
+await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, telefono', async () => {
+  await page.evaluate(async () => { for (const d of window.__fake.docs('contenitori')) await ctnDel(d.id); fatture.delete('2026-11'); });
+  await show_(page, 'contenitori', 'ctnEdit=null; ctnMsg=""; ctnMese=null');
+  // trasferimento: file sbagliato rifiutato, poi quello giusto, poi mai sopra dati esistenti
+  await ctnDrop(page, 'dati.json', '{"altro":1}');
+  await page.waitForFunction(() => /Non letto/.test(document.getElementById('ctnRoot').innerText));
+  await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [{ id: 'm_2026-12', tipo: 'mese', mese: '2026-12', modifiche: {}, fatture: [{ id: 'a', numero: 'X', data: '2026-12-01', competenza: '2026-11', lordo: 2002, enasarco: 170, bollo: 2, netto: 1832 }] }] }));
+  await page.waitForFunction(() => /Dati trasferiti/.test(document.getElementById('ctnRoot').innerText));
+  await ctnDrop(page, 'dati.json', JSON.stringify({ contenitori: [{ id: 'config', tipo: 'config' }] }));
+  await page.waitForFunction(() => /non importo per non sovrascriverli/.test(document.getElementById('ctnRoot').innerText));
+  // foglio: due case, con il totale in cima
+  await page.evaluate(async () => {
+    await loadXLSX();
+    const ws = XLSX.utils.aoa_to_sheet([[null, 1200, 2400], [null, 2025, 2026], ['MARE', 0, 1200], ['LUCE', 0, 1200], ['MONTE', 0, 1200], ['GAS', 0, 600], ['IMU', 0, 600]]);
+    ws.B3.f = 'SUM(B4:B4)'; ws.B5.f = 'SUM(B6:B7)';
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Foglio1');
+    await ctnTakeFiles([new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], 'spese.xlsx')]);
+  });
+  await page.waitForFunction(() => /Foglio letto: 3 voci/.test(document.getElementById('ctnRoot').innerText));
+  const q = await page.evaluate(() => Object.fromEntries(ctnCalc(ctnState()).mesi[0].righe.map(r => [r.c.nome, r.quota])));
+  expect(q['Casa Mare'] === 100 && q['Casa Monte'] === 100, 'spese di casa al mese: ' + JSON.stringify(q));
+  expect(!/controlla il file Excel/.test(await ctnTxt(page)), 'il totale del foglio torna');
+  // correzione a mano di una voce e ritorno al foglio
+  await page.evaluate(() => { document.querySelector('[data-ctn-det=casa]').open = true; });
+  await page.fill('[data-ctn-voce="MARE/LUCE"]', '130'); await page.press('[data-ctn-voce="MARE/LUCE"]', 'Tab');
+  await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 130);
+  await page.evaluate(() => { document.activeElement.blur(); });
+  await page.waitForSelector('[data-ctn=resetv]'); await page.click('[data-ctn=resetv]');
+  await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 100);
+  // previsione: auto + fisso + ordini confermati; con il forecast non può essere di meno
+  const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2(2 + (fattCfg().auto + fattCfg().fisso) * 0.915) }; });
+  expect(pr.a.length === 6 && pr.a.every((m, i) => m.netto >= pr.netto - 0.01 && pr.b[i].netto >= m.netto - 0.01 && Math.abs(m.netto - m.acc - m.resta) < 0.011), 'previsione: ' + JSON.stringify(pr.a.map(m => [m.mese, m.netto, m.acc, m.resta])));
+  // un modulo aperto non viene ridisegnato da un aggiornamento in arrivo
+  await page.click('[data-ctn=newcont]'); await page.fill('#ctnForm [name=nome]', 'In corso');
+  await page.evaluate(() => { document.activeElement.blur(); window.__fake.put('contenitori', 'v_zz', { tipo: 'movimento', data: '2026-12-02', contenitore: 'inps', importo: 5, nota: '' }); });
+  await page.waitForTimeout(500);
+  expect(await page.inputValue('#ctnForm [name=nome]') === 'In corso', 'il modulo aperto è stato ridisegnato');
+  await page.click('[data-ctn=cancel]');
+  expect(!/resta pulito|Contributi INPS/.test(await show_(page, 'agenda')), 'in Oggi non devono comparire i contenitori');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await show_(page, 'contenitori');
+  await page.evaluate(() => document.querySelectorAll('[data-ctn-det]').forEach(d => { d.open = true; }));
+  const w = await page.evaluate(() => ({ s: document.getElementById('main').scrollWidth, c: document.getElementById('main').clientWidth }));
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'contenitori-telefono.png'), fullPage: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(w.s <= w.c + 1, `pagina più larga dello schermo: ${w.s} > ${w.c}`);
 });
 
 await ctx.close();

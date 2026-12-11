@@ -316,6 +316,19 @@ Campi principali:
   colore neutro), forecast solo contorno tratteggiato, auto e fisso dei mesi futuri attenuati. Riquadro "Obiettivo":
   provvigioni maturate + in arrivo + forecast contro auto e fisso dell'anno ((auto+fisso) x 12), merce che manca
   (/ quota) e al mese fino a dicembre, anno successivo con confermati e forecast.
+- **Contenitori** (voce di menu `navCtn`, `view='contenitori'`, blocco omonimo prima della revisione del forecast,
+  funzioni `ctn*`, 2026-12-11): sezione PERSONALE dell'utente, spenta per tutti; si accende in Impostazioni
+  (`settings.contenitori.attivo`). Dal PDF della fattura (lordo, Enasarco, netto: `ctnParseFattura`) a quanto mettere
+  da parte in ogni contenitore e quanto resta "pulito". Regime forfettario: INPS fissi + eccedenza sul minimale e
+  imposta sostitutiva sul progressivo dell'anno (`ctnPerMese`); la quota e' il maggiore tra maturato del mese e quanto
+  serve per le scadenze (`ctnFabbisogno`). Enasarco gia' trattenuto dalla ditta. Case dal foglio Excel (`ctnReadSheet`:
+  anni in riga 2, gruppo = riga con SOMMA in colonna B), divise per 12. "Chiudi il mese" fotografa le quote (`quote`):
+  da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
+  Collegata a Fatturazione: confronto fattura/totale del mese di competenza (`ctnConfronto`) e previsione a 6 mesi
+  (`ctnPrevisione`: compenso del mese incassato il mese dopo, forecast solo con la spunta). Collection `contenitori`
+  (nei backup), un documento per cosa (`config`, `m_YYYY-MM`, `s_*`, `v_*`), campi nel commento in testa al blocco.
+  **Repository pubblico: nomi, spese e redditi mai nel codice ne' nei test**; niente importi in Oggi. Valori INPS
+  (`CTN_DEF`, 2026) da aggiornare ogni anno: si cambiano anche dalla pagina, in "Dati fiscali".
 - **Torna indietro** (blocco "Torna indietro: cronologia delle schermate visitate", 2026-10-14): `navTrack` (all'inizio di
   `renderMain` e `renderCallFlow`) confronta la posizione (`navKey`: vista, contatto, attivita', progetto, passo e
   sotto-viste) con l'attuale; se cambia mette la precedente (con scorrimento di #main e voce di menu) in `navStack`
