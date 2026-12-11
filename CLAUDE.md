@@ -327,6 +327,9 @@ Campi principali:
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
   **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
   Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.
+  **F24** (`ctnParseF24`, `ctnParseAvviso`): PDF dell'F24 o avviso INPS -> modulo da confermare -> prende il posto della
+  stima piu' vicina (`ctnStimaVicina`) o diventa una scadenza nuova; se gia' scaduto va in `u_...`. **Rate**: saldo e
+  1° acconto divisi (`s_saldo-...` + `-r2`, `-r3`, campo `rate`: `ctnImporto` divide la stima).
   **Mese per mese** (`ctnAccantonato`): accantonato = incassato - auto - casa (`ctnCasaMese`, dalle tabelle mensili del
   foglio Excel) - F24 e altre spese (doc `u_...` tipo 'uscita' + scadenze pagate); progressivo dal primo mese.
   **Noleggio auto** (`imp.noleggio`, IVA compresa, di base voce auto x 1,22, `ctnNoleggio`): la voce auto della fattura torna alla ditta con

@@ -278,7 +278,7 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-box .net-focus-btn,.ctn-act .net-focus-btn,.ctn-conto .net-focus-btn{font-size:12.5px;padding:4px 2px;}
 .ctn-q{font-family:var(--serif);font-size:22px;font-weight:700;color:var(--accent);}
 .ctn-q input{width:118px;font:inherit;color:inherit;padding:3px 8px;}
-.ctn-scad{display:grid;grid-template-columns:82px minmax(0,1fr) 92px 150px 160px;gap:4px 10px;align-items:baseline;padding:7px 0;border-top:1px solid var(--border);font-size:13px;}
+.ctn-scad{display:grid;grid-template-columns:82px minmax(0,1fr) 92px 140px 210px;gap:4px 10px;align-items:baseline;padding:7px 0;border-top:1px solid var(--border);font-size:13px;}
 .ctn-scad.off{color:var(--muted);}
 .ctn-act{text-align:right;}
 .ctn-prev{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;text-align:right;}
@@ -6567,8 +6567,8 @@ function ctnPerMese(ff, i){
 function ctnImporto(s, st){
   if(s.importo!=null && (!s.stima || s.pagata)) return s.importo;
   if(s.auto) return round2(ctnInpsFisso(st.imp) / 4);
-  const m = /^s_(saldo|acconto)-(tasse|inps)-(\d{4})$/.exec(s.id || ''), p = m && ctnAnno(st, +m[3] - 1);
-  return p ? p[m[1]+'-'+m[2]] : null;
+  const m = /^s_(saldo|acconto)-(tasse|inps)-(\d{4})(?:-r\d+)?$/.exec(s.id || ''), p = m && ctnAnno(st, +m[3] - 1);
+  return p ? round2(p[m[1]+'-'+m[2]] / (s.rate || 1)) : null;
 }
 // Quanto deriva dal fatturato di un anno: contributi, imposta, e quindi saldo e acconti da versare l'anno dopo.
 // Tutto per cassa: l'imposta scala i contributi PAGATI nell'anno (anche se riferiti all'anno prima) e l'Enasarco.
@@ -6660,6 +6660,21 @@ function ctnCalc(st, extra = []){
 }
 // Una scadenza di sabato o domenica passa al lunedi'.
 function ctnFeriale(iso){ const g = new Date(iso+'T12:00:00').getDay(); return g===6 ? addDaysISO(iso, 2) : g===0 ? addDaysISO(iso, 1) : iso; }
+// Date delle rate: la prima scelta, poi il 16 dei mesi dopo (il 20 ad agosto), come nei piani degli F24.
+function ctnDateRate(prima, n){
+  const out = [prima];
+  for(let k = 1; k < n; k++){ const m = ymAdd(prima.slice(0,7), k); out.push(ctnFeriale(`${m}-${m.endsWith('-08') ? '20' : '16'}`)); }
+  return out;
+}
+// F24 (o avviso INPS): la stima non pagata piu' vicina (45 giorni), dello stesso contenitore, di cui prende il posto.
+// Scadenza gia' scritta a mano per lo stesso pagamento (5 giorni, 2 euro): si aggiorna quella, niente doppioni.
+function ctnStessaScadenza(st, contenitore, data, importo){
+  return st.scadenze.find(s=>s.contenitore===contenitore && s.importo!=null && !s.stima && Math.abs(new Date(s.data) - new Date(data)) <= 5 * 864e5 && Math.abs(s.importo - importo) <= 2) || null;
+}
+function ctnStimaVicina(st, contenitore, fisso, data){
+  const gg = s=>Math.abs(new Date(s.data) - new Date(data)) / 864e5;
+  return st.scadenze.filter(s=>s.contenitore===contenitore && !s.pagata && (s.stima || s.importo==null) && (contenitore!=='inps' || !!s.auto===!!fisso) && gg(s) <= 45).sort((a,b)=>gg(a) - gg(b))[0] || null;
+}
 function ctnScadenzeAnno(y){
   const p = +y - 1, r = (k, nome, g, contenitore, auto)=>({ id: `s_${k}-${y}`, tipo:'scadenza', nome, data: ctnFeriale(`${y}-${g}`), contenitore, importo: null, auto: !!auto, stima: false, pagata: '' });
   return [r('fisso4', `INPS fissi, 4ª rata ${p}`, '02-16', 'inps', true), r('fisso1', `INPS fissi, 1ª rata ${y}`, '05-16', 'inps', true),
@@ -6720,13 +6735,46 @@ function ctnParseFattura(lines){
   if(mm && data){ const n = MONTHS_LONG.indexOf(mm[1].toLowerCase()) + 1; competenza = `${n > +data.slice(5,7) ? +data.slice(0,4) - 1 : data.slice(0,4)}-${String(n).padStart(2,'0')}`; }
   return { numero: h ? h[1].trim() : '', data, mese: data.slice(0,7), competenza, lordo, enasarco, bollo, avvisi };
 }
+// F24 in PDF: sezione INPS (saldo C-D) da una parte, tutto il resto (erario, regioni, comuni) dall'altra. La scadenza nel
+// modello non c'e': si ricava dal nome del file ("... 20 LUGLIO.pdf"), altrimenti la propone ctnDataF24.
+function ctnParseF24(lines, nome){
+  const t = lines.join('\n'), N = '([\\d.]+,\\d{2})', num = re=>{ const m = new RegExp(re).exec(t); return m ? parseEuro(m[1]) : null; };
+  const totale = num('EURO\\s*\\+\\s*'+N), inps = num('TOTALE C\\b[^\\n]*?\\+\\s*'+N) || 0;
+  const rata = /^(?:IMPOSTE DIRETTE - IVA |\d{2} )?(?:\d{4}|[A-Z]\d{3} \d{4}) 0(\d)0(\d) 20\d\d /m.exec(t), caus = [...t.matchAll(/^\d{4} ([A-Z]{2,4}) (?:\S+ )?\d{2}\/?\d{4} /gm)].map(x=>x[1]);
+  const d = new RegExp('(\\d{1,2})[ _.-]+('+MONTHS_LONG.join('|')+')', 'i').exec(nome), oggi = new Date(todayISO());
+  const data = d ? [-1, 0, 1].map(k=>`${oggi.getFullYear() + k}-${String(MONTHS_LONG.indexOf(d[2].toLowerCase()) + 1).padStart(2,'0')}-${d[1].padStart(2,'0')}`).sort((a,b)=>Math.abs(new Date(a) - oggi) - Math.abs(new Date(b) - oggi))[0] : '';
+  if(totale==null) throw new Error('F24 senza il saldo finale: inserisci la scadenza a mano');
+  if(!totale) throw new Error('F24 a zero: non c\'è niente da pagare');
+  return { f24: true, data, rata: rata && +rata[2] > 1 ? +rata[1] : 0, di: rata ? +rata[2] : 0, inps, tasse: round2(totale - inps), fisso: caus.length > 0 && caus.every(c=>c==='CF' || c==='AF') };
+}
+// Avviso INPS dei contributi fissi: una riga per rata, "1234 CF ... 1.000,10 2ªRATA 16/02/2027".
+function ctnParseAvviso(lines){
+  return lines.map(l=>/^\d{4} [CA]F .*?([\d.]+,\d{2}) \d+\D{0,3}RATA (\d{2})\/(\d{2})\/(\d{4})/i.exec(l)).filter(Boolean).map(m=>({ f24: true, data: `${m[4]}-${m[3]}-${m[2]}`, rata: 0, di: 0, inps: parseEuro(m[1]), tasse: 0, fisso: true }));
+}
+function ctnDataF24(st, f){
+  if(f.data) return f.data;
+  if(f.di > 1){   // una rata del saldo: le date gia' scelte con "a rate", o quelle che verrebbero dividendo
+    const g = st.scadenze.filter(s=>/^s_saldo-/.test(s.id) && !s.pagata && s.data >= todayISO())[0], y = g && /\d{4}/.exec(g.id)[0];
+    const date = y ? [...new Set(st.scadenze.filter(s=>new RegExp(`^s_saldo-(tasse|inps)-${y}`).test(s.id)).map(s=>s.data))] : [];
+    if(date.length) return (date.length > 1 ? date : ctnDateRate(date[0], f.di))[f.rata - 1] || date[date.length - 1];
+  }
+  const s = st.scadenze.find(x=>!x.pagata && x.data >= todayISO() && (x.stima || x.importo==null) && !!x.auto===f.fisso);
+  return s ? s.data : todayISO();
+}
 async function ctnReadPdf(file){
   await loadPdfJs();
   const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   let lines = [];
   for(let i=1; i<=doc.numPages; i++){ const pg = await doc.getPage(i); lines = lines.concat(pdfItemsToLines((await pg.getTextContent()).items)); }
   if(!lines.length) throw new Error('il PDF non contiene testo (forse è una scansione): scrivi la fattura a mano');
-  return ctnParseFattura(lines);
+  if(lines.some(l=>/SALDO FINALE/.test(l)) && lines.some(l=>/F24/.test(l))) return [ctnParseF24(lines, file.name)];
+  const avviso = ctnParseAvviso(lines);
+  if(avviso.length){
+    const futuri = avviso.filter(x=>x.data >= todayISO());
+    if(!futuri.length) throw new Error('le rate di questo avviso INPS sono già scadute');
+    return futuri;
+  }
+  return [ctnParseFattura(lines)];
 }
 // Foglio delle spese: riga 2 gli anni, colonna A le voci; una riga con SOMMA in colonna B e' il nome di una casa.
 async function ctnReadSheet(file){
@@ -6784,7 +6832,7 @@ async function ctnTakeFiles(files){
   const err = [], pdf = []; let done = '';
   for(const f of files){
     try{
-      if(/\.pdf$/i.test(f.name)) pdf.push(await ctnReadPdf(f));
+      if(/\.pdf$/i.test(f.name)) pdf.push(...await ctnReadPdf(f));
       else if(/\.xlsx?$/i.test(f.name)){ await ctnTakeSheet(f); done = ctnMsg; }
       else if(/\.json$/i.test(f.name)){ await ctnImport(f); done = ctnMsg; }
       else throw new Error('serve un PDF o un foglio Excel');
@@ -6793,7 +6841,7 @@ async function ctnTakeFiles(files){
   ctnMsg = err.length ? 'Non letto. '+err.join(' · ') : done;
   ctnQueue.push(...pdf); ctnNext();
 }
-function ctnNext(){ const f = ctnQueue.shift(); ctnEdit = f ? { kind:'fatt', f } : null; renderMain(); }
+function ctnNext(){ const f = ctnQueue.shift(); ctnEdit = f ? { kind: f.f24 ? 'f24' : 'fatt', f } : null; renderMain(); }
 
 // --- Vista ---
 function ctnBtn(act, label, id = '', cls = 'btn secondary small'){ return `<button type="button" class="${cls}" data-ctn="${act}" data-id="${esc(id)}">${label}</button>`; }
@@ -6825,6 +6873,14 @@ function ctnFormHtml(st){
   }
   if(e.kind==='mov') return ctnForm(esc((st.contenitori.find(x=>x.id===e.id) || {}).nome), `<div class="field-row"><div><label>Cosa vuoi registrare</label><select name="verso"><option value="-1">Soldi spesi da qui</option><option value="1">Soldi aggiunti qui</option></select></div>${ctnMoney('importo', 'Importo', '')}</div>
       <div class="field-row">${ctnField('data', 'Data', todayISO(), 'type="date" required')}${ctnField('nota', 'Nota', '', 'placeholder="Es. bolletta luce"')}</div>`);
+  if(e.kind==='f24') return ctnForm(e.f.fisso ? 'Controlla la rata INPS' : 'Controlla l\'F24'+(e.f.di ? `, rata ${e.f.rata} di ${e.f.di}` : ''), `<div class="field-row">${ctnField('data', 'Da pagare entro il', ctnDataF24(st, e.f), 'type="date" required')}</div>
+      <div class="field-row">${ctnMoney('inps', 'Contributi INPS', e.f.inps)}${ctnMoney('tasse', 'Imposte (tutto il resto)', e.f.tasse)}</div>
+      <div class="fc-note">${e.f.data ? '' : '<strong>Controlla la data:</strong> nel PDF non c\'è, questa è una proposta. '}Prende il posto della stima più vicina. Se la data è già passata va tra gli F24 pagati, nella tabella mese per mese.</div>`);
+  if(e.kind==='rate'){
+    const base = st.scadenze.filter(s=>new RegExp(`^s_saldo-(tasse|inps)-${e.id}`).test(s.id)), prima = base.length ? base[0].data : e.id+'-06-30';
+    return ctnForm('Saldo e primo acconto a rate', `<div class="field-row"><div><label>Quante rate</label><select name="rate">${[1, 2, 3, 4, 5, 6].map(n=>`<option value="${n}" ${n===((base[0] || {}).rate || 3) ? 'selected' : ''}>${n===1 ? 'Tutto insieme' : n+' rate'}</option>`).join('')}</select></div>${ctnField('data', 'Prima rata il', prima, 'type="date" required')}</div>
+      <div class="fc-note">Le altre rate cadono il 16 dei mesi dopo (il 20 ad agosto). Imposta e INPS si dividono insieme; i piccoli interessi non sono contati.${base.some(s=>s.importo!=null && !s.stima) && base.some(s=>s.importo==null || s.stima) ? ' <strong>Gli importi già presi dagli F24 tornano stime.</strong>' : ''}</div>`);
+  }
   if(e.kind==='usc') return ctnForm('F24 o altra spesa già pagata', `<div class="fc-note" style="margin-bottom:8px;">Serve solo per la tabella mese per mese. Le scadenze segnate come pagate ci sono già.</div>
       <div class="field-row"><div><label>Cosa hai pagato</label><select name="genere"><option value="f24">F24</option><option value="altro">Altra spesa (es. commercialista)</option></select></div>${ctnMoney('importo', 'Importo', '')}</div>
       <div class="field-row">${ctnField('data', 'Pagato il', todayISO(), 'type="date" required')}${ctnField('nota', 'Nota')}</div>`);
@@ -6845,9 +6901,9 @@ function ctnView(){
   q.mesi = q.mesi.filter(x=>!x.storico);
   const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
-  const top = ctnEdit && ['fatt', 'cont', 'mov'].includes(ctnEdit.kind), usc = ctnEdit && ctnEdit.kind==='usc', form = ctnFormHtml(st);
+  const top = ctnEdit && ['fatt', 'f24', 'cont', 'mov'].includes(ctnEdit.kind), usc = ctnEdit && ctnEdit.kind==='usc', form = ctnFormHtml(st);
   return `<div id="ctnRoot"><h2 class="ctn-title">Contenitori</h2>
-    <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong> o il foglio Excel delle spese di casa</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
+    <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong>, l'F24 o il foglio Excel delle spese di casa</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
     ${top ? form : ''}
     ${m ? ctnMeseHtml(q, m) : ''}
@@ -6913,7 +6969,7 @@ function ctnVersHtml(st){
   const { anni, scelto } = ctnAnniVers(st); if(!scelto) return '';
   const p = ctnAnno(st, scelto - 1), docs = st.scadenze.filter(s=>s.data.startsWith(String(scelto))), list = docs.length ? docs : ctnScadenzeAnno(String(scelto));
   const tondo = n=>fmtEuro(Math.round(n / 10) * 10).replace(',00', ''), tot = c=>list.filter(s=>s.contenitore===c).reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0), inps = tot('inps'), tasse = tot('tasse'), i = st.imp;
-  const giu = list.filter(s=>/^\d{4}-0[67]/.test(s.data)).reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0), r = (a, b, c = '')=>`<div class="${c}"><span>${a}</span><span>${b}</span></div>`;
+  const giu = list.filter(s=>/^s_saldo-/.test(s.id)).reduce((s,x)=>s+(ctnImporto(x, st) || 0), 0), r = (a, b, c = '')=>`<div class="${c}"><span>${a}</span><span>${b}</span></div>`;
   return `<div class="card"><div class="ctn-head"><h3>Quanto verserai nel ${anni.length > 1 ? `<select id="ctnAnnoVers" style="width:auto;padding:2px 6px;" aria-label="Anno dei versamenti">${anni.map(y=>`<option ${y===scelto ? 'selected' : ''}>${y}</option>`).join('')}</select>` : scelto}</h3>${ctnBtn('versato', 'Versato nel '+p.anno, p.anno)}</div>
     <div class="fc-tiles"><div class="fc-tile"><div class="fc-value">${tondo(inps + tasse)}</div><div class="fc-label">in tutto, circa</div></div>
       <div class="fc-tile"><div class="fc-value">${tondo(inps)}</div><div class="fc-label">contributi INPS</div></div>
@@ -6978,8 +7034,8 @@ function ctnScadHtml(st, q){
   const row = s=>`<div class="ctn-scad ${s.pagata ? 'off' : ''}"><span>${fmtDate(s.data)}</span><span>${esc(s.nome)}${!s.pagata && s.v!=null && (s.stima || s.importo==null) ? ' <span class="del-tag done">stima</span>' : ''}</span>
       <span class="fatt-num">${s.v==null ? '—' : fmtEuro(s.v)}</span>
       <span>${s.pagata ? 'pagata il '+fmtDate(s.pagata) : s.v==null ? '<span class="pdf-warn">manca l\'importo</span>' : s.coperto >= s.v - 0.004 ? 'pronta' : 'mancano '+fmtEuro(s.v - s.coperto)}</span>
-      <span class="ctn-act">${s.pagata ? ctnLink('unpay', 'annulla', s.id) : `${s.v==null ? '' : ctnLink('pay', 'segna pagata', s.id)} ${ctnLink('editscad', 'modifica', s.id)}`}</span></div>`;
-  return `<div class="card"><div class="ctn-head"><h3>Scadenze di tasse e contributi</h3><span class="todo-actions">${manca.map(y=>ctnBtn('addyear', 'Aggiungi quelle del '+y, y)).join('')}${ctnBtn('newscad', '+ Scadenza')}</span></div>
+      <span class="ctn-act">${s.pagata ? ctnLink('unpay', 'annulla', s.id) : `${s.v==null ? '' : ctnLink('pay', 'segna pagata', s.id)} ${ctnLink('editscad', 'modifica', s.id)}${/^s_saldo-(tasse|inps)-\d{4}$/.test(s.id) ? ' '+ctnLink('rate', s.rate > 1 ? 'cambia rate' : 'a rate', s.id.slice(-4)) : ''}`}</span></div>`;
+  return `<div class="card"><div class="ctn-head"><h3>Scadenze di tasse e contributi</h3><span class="todo-actions">${manca.map(y=>ctnBtn('addyear', 'Aggiungi quelle del '+y, y)).join('')}${ctnBtn('file', 'Carica un F24')}${ctnBtn('newscad', '+ Scadenza')}</span></div>
     ${senza ? `<div class="fatt-warn">${senza===1 ? 'Una scadenza è senza importo: per ora non entra' : senza+' scadenze sono senza importo: per ora non entrano'} nei conti.</div>` : ''}
     ${q.scadenze.length ? q.scadenze.map(row).join('') : '<div class="empty" style="padding:4px 0;">Nessuna scadenza.</div>'}</div>`;
 }
@@ -7043,6 +7099,45 @@ async function ctnSubmit(form){
     if(!d.data) throw new Error('Indica la data.');
     await ctnWrite('v_'+ctnUid(), { tipo:'movimento', data: d.data, contenitore: e.id, importo: Math.abs(ctnNum(d.importo, 'Importo', true)) * Number(d.verso), nota: d.nota });
   }
+  if(e.kind==='f24'){
+    const voci = [['inps', ctnNum(d.inps, 'Contributi INPS') || 0], ['tasse', ctnNum(d.tasse, 'Imposte') || 0]].filter(x=>x[1] > 0), tot = round2(voci.reduce((s,x)=>s + x[1], 0));
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d.data)) throw new Error('Indica entro quando va pagato.');
+    if(!voci.length) throw new Error('Scrivi almeno un importo.');
+    const nome = 'F24'+(e.f.di ? `, rata ${e.f.rata} di ${e.f.di}` : '');
+    if(d.data < todayISO()){
+      if(st.uscite.some(u=>u.data===d.data && u.genere==='f24' && Math.abs(u.importo - tot) < 0.01)) throw new Error('Questo F24 è già tra quelli pagati.');
+      await ctnWrite('u_'+ctnUid(), { tipo:'uscita', data: d.data, genere:'f24', importo: tot, nota: nome });
+      ctnMsg = 'F24 aggiunto tra quelli pagati.';
+    }else{
+      if(voci.every(([c, v])=>{ const s = ctnStessaScadenza(st, c, d.data, v); return s && (s.pagata || (s.importo===v && s.data===d.data)); })) throw new Error('Questo F24 è già tra le scadenze.');
+      const usate = [];
+      for(const [c, v] of voci){
+        const gia = ctnStessaScadenza(st, c, d.data, v), s = gia || ctnStimaVicina(st, c, e.f.fisso, d.data);
+        if(gia && gia.pagata) continue;
+        if(s){ const { id, ...doc } = s; usate.push(s.nome); await ctnWrite(id, { ...doc, data: d.data, importo: v, stima: false }); }
+        else await ctnWrite('s_'+ctnUid(), { tipo:'scadenza', nome: nome+(c==='inps' ? ': contributi INPS' : ': imposte'), data: d.data, contenitore: c, importo: v, auto: false, stima: false, pagata: '' });
+      }
+      ctnMsg = usate.length ? `F24 aggiunto al posto di: ${usate.join(', ')}.` : 'F24 aggiunto alle scadenze.';
+    }
+    ctnNext(); return;
+  }
+  if(e.kind==='rate'){
+    const n = Number(d.rate);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d.data)) throw new Error('Indica la data della prima rata.');
+    const date = ctnDateRate(d.data, n);
+    for(const k of ['tasse', 'inps']){
+      const id = `s_saldo-${k}-${e.id}`, gruppo = st.scadenze.filter(s=>s.id===id || s.id.startsWith(id+'-r'));
+      if(gruppo.some(s=>s.pagata)) throw new Error('Una rata è già segnata come pagata: annullala prima di cambiare le rate.');
+    }
+    for(const k of ['tasse', 'inps']){
+      const id = `s_saldo-${k}-${e.id}`, base = ctnDocs.get(id); if(!base) continue;
+      const nome = base.nome.replace(/, rata \d+ di \d+$/, ''), vecchie = st.scadenze.filter(s=>s.id.startsWith(id+'-r'));
+      // importi scritti a mano: si ridivide il totale del gruppo; altrimenti resta la stima (divisa da ctnImporto)
+      const scritte = [base, ...vecchie], veri = scritte.every(s=>s.importo!=null && !s.stima), tot = veri ? scritte.reduce((s,x)=>s + x.importo, 0) : null;
+      for(const v of vecchie) await ctnDel(v.id);
+      for(let j = 0; j < n; j++) await ctnWrite(j ? `${id}-r${j + 1}` : id, { ...base, nome: n > 1 ? `${nome}, rata ${j + 1} di ${n}` : nome, data: date[j], rate: n, importo: veri ? round2(j ? tot / n : tot - round2(tot / n) * (n - 1)) : null });
+    }
+  }
   if(e.kind==='usc'){
     if(!d.data) throw new Error('Indica la data.');
     await ctnWrite('u_'+ctnUid(), { tipo:'uscita', data: d.data, genere: d.genere, importo: Math.abs(ctnNum(d.importo, 'Importo', true)), nota: d.nota });
@@ -7076,6 +7171,7 @@ const ctnAct = {
     for(const m of st.movimenti.filter(x=>x.contenitore===id)) await ctnDel(m.id);
     await ctnSaveCfg({ contenitori: st.contenitori.filter(c=>c.id!==id) }); ctnEdit = null;
   },
+  rate: y=>{ ctnEdit = { kind:'rate', id: y }; },
   newusc: ()=>{ ctnEdit = { kind:'usc' }; }, delusc: id=>ctnDel(id),
   newscad: ()=>{ ctnEdit = { kind:'scad' }; }, editscad: id=>{ ctnEdit = { kind:'scad', id }; }, versato: y=>{ ctnEdit = { kind:'versato', id: y }; },
   delscad: async id=>{ await ctnDel(id); ctnEdit = null; },

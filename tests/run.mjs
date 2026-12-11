@@ -2135,6 +2135,16 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
         Object.assign(s.imp, { inizio: '2026-12', annoCasa: '2026', noleggio: 122 });
         return ctnAccantonato(s, ctnCalc(s).mesi).map(x => [x.mese.slice(5), x.inc, x.auto, x.casa, x.f24, x.acc, x.prog].join(' '));
       })(),
+      f24: (() => {
+        const righe = (inps, resto, rata = '0103', caus = 'PXXR 062025 122025') => ['Mod. F24', `4001 ${rata} 2025 100,00`, `TOTALE A 100,00 B + 100,00`, `1234 ${caus} ${inps}`, `TOTALE C ${inps} D + ${inps}`, 'TOTALE E F', 'SALDO FINALE', 'EURO + ' + resto];
+        const a = ctnParseF24(righe('1.200,50', '1.300,50'), 'x.pdf'), b = ctnParseF24(righe('1.200,50', '1.300,50', '2027'), 'II RATA 20 AGOSTO.pdf'), c = ctnParseF24(['Mod. F24', '1234 CF 00000000000000001 01/2026 12/2026 1.000,10', 'TOTALE C 1.000,10 D + 1.000,10', 'EURO + 1.000,10'], 'x.pdf');
+        const av = ctnParseAvviso(['1234 CF 00000000000000001 01/2026 12/2026 1.000,10 2\u00aaRATA 16/02/2027 10 NOME', '1234 CP 221 01/2026 12/2026 ACC. ACC. 30/11/2026']);
+        let zero = ''; try { ctnParseF24(['EURO + 0,00'], 'x'); } catch (e) { zero = 'ok'; }
+        const s = st({ scadenze: [scad('v', '2027-06-30', null), scad('w', '2027-05-17', null, 'inps', { auto: true }), scad('y', '2027-07-01', 500), scad('z', '2027-06-30', null, 'tasse')] });
+        return [a.inps, a.tasse, a.rata, a.di, a.data, a.fisso, b.data.slice(5), b.di, c.fisso, c.tasse, av.length, av[0].inps, av[0].data, zero, ctnStimaVicina(s, 'inps', false, '2027-07-20').id, ctnStimaVicina(s, 'inps', true, '2027-06-30').id, ctnStimaVicina(s, 'inps', false, '2027-12-01'), ctnStessaScadenza(s, 'inps', '2027-07-03', 501).id, ctnStessaScadenza(s, 'inps', '2027-07-03', 510), ctnDataF24(st({ scadenze: [scad('s_saldo-inps-2027', '2027-07-20', null)] }), { rata: 3, di: 3, fisso: false }), ctnDataF24(s, { rata: 1, fisso: false }),
+          ctnDateRate('2027-07-20', 3).join(' '), ctnDateRate('2027-06-30', 3).join(' ')].join('|');
+      })(),
+      rate: (() => { const s = st({ mesi: [mese('2026-12')] }); const tutto = ctnImporto({ id: 's_saldo-tasse-2027', importo: null }, s), terzo = ctnImporto({ id: 's_saldo-tasse-2027-r2', importo: null, rate: 3 }, s); return tutto > 0 && Math.abs(tutto - terzo * 3) < 0.02; })(),
       noleggio: (() => {
         const a = { ...f('2026-12'), competenza: '2026-11', enasarco: 100 }, n = (o, imp = {}) => { const s = st({ mesi: [mese('2026-12', { fatture: o })] }); Object.assign(s.imp, { noleggio: 122 }, imp); const m = ctnCalc(s).mesi[0]; return [m.noleggio, round2(m.netto - m.noleggio - m.acc - m.resta)]; };
         return [n([a]), n([a, { ...a }]), n([a, { ...a, competenza: '2026-12' }]), n([{ ...a, enasarco: 0 }]), n([a], { noleggio: 0 }), n([a], { inizio: '2027-01' })];
@@ -2162,6 +2172,8 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
   expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
   expect(r.pross, 'prossima fattura da Fatturazione');
+  expect(r.f24 === '1200.5|100|1|3||false|08-20|0|true|0|1|1000.1|2027-02-16|ok|v|w||y||2027-09-16|2027-06-30|2027-07-20 2027-08-20 2027-09-16|2027-06-30 2027-07-16 2027-08-20', 'lettura F24: ' + r.f24);
+  expect(r.rate, 'stima divisa in rate');
   expect(r.accantonato.join('|') === '09 1752 122 100 0 1530 1530|10 0 0 250 0 -250 1280|11 1832 122 550 390 770 2050|12 1832 122 150 0 1560 3610', 'accantonato mese per mese: ' + r.accantonato.join('|'));
   expect(JSON.stringify(r.noleggio) === '[[122,0],[122,0],[244,0],[0,0],[0,0],[0,0]]', 'noleggio auto: ' + JSON.stringify(r.noleggio));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
@@ -2235,6 +2247,18 @@ await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura
   await page.waitForFunction(([a, s]) => Math.abs(ctnSaldi(ctnState()).inps - (a - 1152.91)) < 0.01 && ctnDocs.get(s).pagata, [inps, s4]);
   await page.click(`[data-ctn=unpay][data-id="${s4}"]`);
   await page.waitForFunction(([a, s]) => ctnSaldi(ctnState()).inps === a && ctnDocs.get(s).importo === null, [inps, s4]);
+  // giugno in tre rate, poi un F24 vero prende il posto della seconda
+  const y1 = year + 1, saldo = () => page.evaluate(y => ctnState().scadenze.filter(s => s.id.startsWith('s_saldo-tasse-' + y)).map(s => [s.id.slice(-2), s.data, ctnImporto(s, ctnState())]), y1), intero = (await saldo())[0][2];
+  await page.click('[data-ctn=rate]'); await page.selectOption('#ctnForm [name=rate]', '3'); await page.fill('#ctnForm [name=data]', y1 + '-07-20'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(y => ctnState().scadenze.filter(s => /^s_saldo-/.test(s.id)).length === 6, y1);
+  const tre = await saldo();
+  expect(tre.length === 3 && tre[0][1] === y1 + '-07-20' && Math.abs(tre.reduce((s, x) => s + x[2], 0) - intero) < 0.03, 'tre rate: ' + JSON.stringify(tre));
+  await page.evaluate(d => { ctnQueue = [{ f24: true, data: d, rata: 2, di: 3, inps: 210.4, tasse: 99.9, fisso: false }]; ctnNext(); }, tre[1][1]);
+  await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(id => { const s = ctnDocs.get(id); return s && s.importo === 99.9 && !document.getElementById('ctnForm'); }, 's_saldo-tasse-' + y1 + '-r2');
+  expect(await page.evaluate(id => ctnDocs.get(id).importo === 210.4 && ctnState().scadenze.filter(s => /^s_saldo-/.test(s.id)).length === 6, 's_saldo-inps-' + y1 + '-r2'), 'l\'F24 sostituisce la stima senza doppioni');
+  await page.click('[data-ctn=rate]'); await page.selectOption('#ctnForm [name=rate]', '1'); await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => ctnState().scadenze.filter(s => /^s_saldo-/.test(s.id)).length === 2);
   // fattura eliminata: conferma nella pagina
   await page.click('[data-ctn=editfatt]');
   await page.click('[data-ctn=ask][data-id=delfatt]'); await page.click('[data-ctn=delfatt]');
