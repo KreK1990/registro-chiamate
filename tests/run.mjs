@@ -2128,10 +2128,12 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
       storico: (() => { const s = st({ mesi: [mese('2026-11'), mese('2026-12')] }); s.imp.inizio = '2026-12'; return ctnCalc(s).mesi.map(m => [m.storico, m.acc > 100]); })(),
       date: ctnScadenzeAnno('2027').map(s => s.data),
       accantonato: (() => {
-        const quote = { inps: 300, tasse: 100 }, v = (data, importo) => ({ data, importo, contenitore: 'x' });
-        const s = st({ mesi: [mese('2026-11'), mese('2026-12', { confermato: '2026-12-11', quote }), mese('2027-01')], movimenti: [v('2026-10-05', 70), v('2026-12-20', 50), v('2026-12-21', -500)] });
-        s.imp.inizio = '2026-12';
-        return ctnAccantonato(s, ctnCalc(s).mesi).map(r => [r.mese.slice(2), r.acc, r.prog, r.aperto]);
+        const u = (data, genere, importo) => ({ data, genere, importo }), v = (voce, a, mesi) => ({ gruppo: 'G', voce, importi: { 2026: a }, ...(mesi ? { mesi: { 2026: mesi } } : {}) });
+        // casa: 1200 l'anno senza tabella (100 al mese), 600 con la tabella doppia tutta a ottobre e novembre (150 e 450)
+        const casa = { anni: ['2026'], totali: {}, modifiche: {}, lettoIl: '2026-12-11', voci: [v('a', 1200), v('b', 600, [0, 0, 0, 0, 0, 0, 0, 0, 0, 300, 900, 0])] };
+        const s = st({ casa, mesi: [mese('2026-09'), mese('2026-11'), mese('2026-12')], uscite: [u('2026-11-16', 'f24', 300), u('2026-11-20', 'altro', 50), u('2026-09-01', 'incasso', -80)], scadenze: [scad('p', '2026-11-30', 40, 'inps', { pagata: '2026-11-29' })] });
+        Object.assign(s.imp, { inizio: '2026-12', annoCasa: '2026', noleggio: 122 });
+        return ctnAccantonato(s, ctnCalc(s).mesi).map(x => [x.mese.slice(5), x.inc, x.auto, x.casa, x.f24, x.acc, x.prog].join(' '));
       })(),
       noleggio: (() => {
         const a = { ...f('2026-12'), competenza: '2026-11', enasarco: 100 }, n = (o, imp = {}) => { const s = st({ mesi: [mese('2026-12', { fatture: o })] }); Object.assign(s.imp, { noleggio: 122 }, imp); const m = ctnCalc(s).mesi[0]; return [m.noleggio, round2(m.netto - m.noleggio - m.acc - m.resta)]; };
@@ -2160,7 +2162,7 @@ await test('contenitori: calcoli di contributi, imposta, scadenze e saldi', asyn
   expect(r.vuoto === null && r.daStima === 3027.5 && r.aMano === 5, 'importo delle scadenze: ' + JSON.stringify([r.vuoto, r.daStima, r.aMano]));
   expect(JSON.stringify(r.storico) === '[[true,false],[false,true]]', 'mesi passati fuori dai contenitori: ' + JSON.stringify(r.storico));
   expect(r.pross, 'prossima fattura da Fatturazione');
-  expect(JSON.stringify(r.accantonato) === '[["26-10",70,70,false],["26-11",0,70,false],["26-12",450,520,false],["27-01",0,520,true]]', 'accantonato mese per mese: ' + JSON.stringify(r.accantonato));
+  expect(r.accantonato.join('|') === '09 1752 122 100 0 1530 1530|10 0 0 250 0 -250 1280|11 1832 122 550 390 770 2050|12 1832 122 150 0 1560 3610', 'accantonato mese per mese: ' + r.accantonato.join('|'));
   expect(JSON.stringify(r.noleggio) === '[[122,0],[122,0],[244,0],[0,0],[0,0],[0,0]]', 'noleggio auto: ' + JSON.stringify(r.noleggio));
   expect(r.date.includes('2027-05-17') && !r.date.includes('2027-05-16'), 'la domenica passa al lunedì: ' + r.date);
 });
@@ -2257,14 +2259,24 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await page.evaluate(async () => {
     await loadXLSX();
     const ws = XLSX.utils.aoa_to_sheet([[null, 1200, 2400], [null, 2025, 2026], ['MARE', 0, 1200], ['LUCE', 0, 1200], ['MONTE', 0, 1200], ['GAS', 0, 600], ['IMU', 0, 600]]);
+    XLSX.utils.sheet_add_aoa(ws, [['GAS'], ['MONTE', 2025, 2026], ['GENNAIO', null, 20], ['FEBBRAIO', null, 30.5]], { origin: 'J1' });
     ws.B3.f = 'SUM(B4:B4)'; ws.B5.f = 'SUM(B6:B7)';
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Foglio1');
     await ctnTakeFiles([new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], 'spese.xlsx')]);
   });
   await page.waitForFunction(() => /Foglio letto: 3 voci/.test(document.getElementById('ctnRoot').innerText));
   const q = await page.evaluate(() => Object.fromEntries(ctnCalc(ctnState()).mesi.find(m => !m.storico).righe.map(r => [r.c.nome, r.quota])));
+  const tab = await page.evaluate(() => ctnState().casa.voci.map(v => v.voce + (v.mesi ? JSON.stringify(Object.keys(v.mesi)) + v.mesi[2026].slice(0, 3) : '')));
+  expect(tab.join('|') === 'LUCE|GAS["2026"]20,30.5,0|IMU', 'tabelle mensili del foglio: ' + tab.join('|'));
   expect(q['Casa Mare'] === 100 && q['Casa Monte'] === 100, 'spese di casa al mese: ' + JSON.stringify(q));
   expect(!/controlla il file Excel/.test(await ctnTxt(page)), 'il totale del foglio torna');
+  // F24 aggiunto a mano nella tabella mese per mese, poi eliminato
+  await page.evaluate(() => { document.querySelector('[data-ctn-det=storici]').open = true; });
+  await page.click('[data-ctn=newusc]'); await page.fill('#ctnForm [name=importo]', '123,45'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.click('#ctnForm button[type=submit]');
+  await page.waitForFunction(() => ctnState().uscite.length === 1 && /123,45/.test(document.querySelector('[data-ctn-det=storici]').innerText));
+  await page.evaluate(() => { document.querySelector('[data-ctn-det=storici]').open = true; document.querySelector('[data-ctn-det=usc]').open = true; });
+  await page.click('[data-ctn=ask][data-id^="delusc:"]'); await page.click('[data-ctn=delusc]');
+  await page.waitForFunction(() => ctnState().uscite.length === 0);
   // correzione a mano di una voce e ritorno al foglio
   await page.evaluate(() => { document.querySelector('[data-ctn-det=casa]').open = true; });
   await page.fill('[data-ctn-voce="MARE/LUCE"]', '130'); await page.press('[data-ctn-voce="MARE/LUCE"]', 'Tab');

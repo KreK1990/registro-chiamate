@@ -283,8 +283,12 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-act{text-align:right;}
 .ctn-prev{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;text-align:right;}
 .ctn-prev > :first-child{text-align:left;}
-.ctn-prev small{display:block;font-size:11.5px;color:var(--muted);}
-.ctn-prev small .net-focus-btn{font-size:11.5px;padding:2px;}
+.ctn-mesi{display:grid;grid-template-columns:minmax(0,1.9fr) repeat(6,minmax(0,1fr));gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px;text-align:right;}
+.ctn-mesi > span{white-space:nowrap;}
+.ctn-mesi > :first-child{text-align:left;white-space:normal;}
+.ctn-mesi .forte,.ctn-mesi.tot{font-weight:600;}
+.ctn-mesi small{display:block;font-size:11.5px;color:var(--muted);}
+.ctn-mesi small .net-focus-btn{font-size:11.5px;padding:2px;}
 .ctn-check{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;}
 .ctn-check input{width:auto;}
 .ctn-voce{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:4px 0;border-top:1px solid var(--border);font-size:13px;}
@@ -988,6 +992,11 @@ h2{color:var(--accent);font-weight:800;}
   .ctn-voce{grid-template-columns:minmax(0,1fr) auto;}
   .ctn-voce > .fc-note{display:none;}
   .ctn-prev{gap:4px;font-size:12px;}
+  .ctn-mesi.fatt-th{display:none;}
+  .ctn-mesi{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;text-align:left;}
+  .ctn-mesi > :first-child{grid-column:1 / -1;font-weight:600;}
+  .ctn-mesi > [data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:400;color:var(--muted);}
+  .ctn-mesi > [data-l]:empty{display:none;}
   .map-embed{height:200px;}
   .imp-map{grid-template-columns:1fr;gap:3px;}
   .funnel-row{grid-template-columns:1fr auto;grid-template-areas:"label num" "track track" "note note";gap:4px 10px;}
@@ -6487,9 +6496,11 @@ function bindFatt(main){
 // Collection `contenitori` (nei backup), un documento per cosa, distinti da `tipo`:
 // - 'config' {imp (CTN_DEF), versato {anno: {contributi, accInps, accTasse, crediti}},
 //   incassi {mese di competenza: mese di incasso}, contenitori [{id, nome, tipo inps|tasse|casa|fisso, gruppo?, importo?, saldoIniziale}],
-//   casa {anni, totali, voci [{gruppo, voce, importi{anno}}], modifiche {chiave: euro}, lettoIl}}
+//   casa {anni, totali, voci [{gruppo, voce, importi{anno}, mesi{anno: 12 importi}}], modifiche {chiave: euro}, lettoIl}}
 // - 'm_YYYY-MM' tipo 'mese' {mese (di incasso), fatture [{id, numero, data, competenza, lordo, enasarco, bollo, netto}],
 //   confermato, quote {contenitore: euro} (fotografia alla chiusura), modifiche {contenitore: euro}}
+// - 'u_...' tipo 'uscita' {data, genere f24|altro|incasso (differenza sul netto della fattura), importo, nota}: soldi usciti davvero,
+//   solo per la tabella mese per mese (gli F24 delle scadenze pagate ci sono gia')
 // - 's_...' tipo 'scadenza' {nome, data, contenitore, importo|null, auto (rata INPS fissa), stima, pagata}
 // - 'v_...' tipo 'movimento' {data, contenitore, importo (+/-), nota}
 // ---------------------------------------------------------------------------
@@ -6523,7 +6534,7 @@ function ctnState(){
   const c = ctnDocs.get('config') || {}, of = t=>[...ctnDocs].filter(([, d])=>d.tipo===t).map(([id, d])=>({ ...d, id }));
   return { imp: { ...CTN_DEF, noleggio: round2(fattCfg().auto * 1.22), ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
     casa: { anni: [], totali: {}, voci: [], modifiche: {}, ...(c.casa || {}) },
-    mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)) };
+    mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), uscite: of('uscita').sort((a,b)=>b.data.localeCompare(a.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)) };
 }
 function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, incassi: s.incassi, ...patch }); }
 
@@ -6612,8 +6623,9 @@ function ctnSaldi(st){
   return s;
 }
 // Noleggio dell'auto: la ditta lo fa fatturare come provvigione e lo rifattura con l'IVA (non scaricabile in
-// forfettario): se non scritto a mano, voce auto di Fatturazione + 22%. Si restituisce una volta per mese di competenza fatturato da agente (con Enasarco).
-function ctnNoleggio(fatt, i){ return round2(new Set(fatt.filter(f=>f.enasarco > 0).map(f=>f.competenza || f.mese)).size * i.noleggio); }
+// forfettario): se non scritto a mano, voce auto di Fatturazione + 22%. Si restituisce una volta per mese di competenza
+// fatturato alla ditta (con Enasarco, o almeno fisso + auto: le fatture di prima del mandato).
+function ctnNoleggio(fatt, i){ return round2(new Set(fatt.filter(f=>f.enasarco > 0 || f.lordo >= fattCfg().auto + fattCfg().fisso).map(f=>f.competenza || f.mese)).size * i.noleggio); }
 // Il quadro completo; `extra` = fatture previste (non registrate), per la previsione dei mesi prossimi.
 function ctnCalc(st, extra = []){
   const ff = [...st.mesi.flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese }))), ...extra];
@@ -6729,6 +6741,14 @@ async function ctnReadSheet(file){
     if(/^SUM\(/i.test((ws['B'+r] || {}).f || '')){ gruppo = nome; continue; }
     voci.push({ gruppo: gruppo || 'CASA', voce: nome, importi: Object.fromEntries(anni.map(([y, c])=>[y, round2(cell(c+r))])) });
   }
+  // tabelle mese per mese: colonna GENNAIO..DICEMBRE, sopra la casa e gli anni, sopra ancora il nome della voce
+  const rg = XLSX.utils.decode_range(ws['!ref']), txt = (r, c)=>{ const x = ws[XLSX.utils.encode_cell({ r, c })]; return x ? String(x.v ?? '').trim() : ''; }, n = (r, c)=>{ const x = ws[XLSX.utils.encode_cell({ r, c })]; return round2(x && typeof x.v==='number' ? x.v : 0); };
+  for(let r = 2; r <= rg.e.r; r++) for(let c = 1; c <= rg.e.c; c++){
+    if(!/^gennaio$/i.test(txt(r, c))) continue;
+    const nome = normName(txt(r - 2, c)), casa = normName(txt(r - 1, c)), v = voci.filter(x=>normName(x.voce)===nome && (!casa || normName(x.gruppo)===casa));
+    if(v.length!==1) continue;
+    for(let k = c + 1; /^20\d\d$/.test(txt(r - 1, k)); k++){ const m = Array.from({ length: 12 }, (_, i)=>n(r + i, k)); if(m.some(Boolean)) (v[0].mesi = v[0].mesi || {})[txt(r - 1, k)] = m; }
+  }
   return { anni: anni.map(x=>x[0]), totali: Object.fromEntries(anni.map(([y, c])=>[y, round2(cell(c+'1'))])), voci, lettoIl: todayISO() };
 }
 async function ctnTakeSheet(file){
@@ -6742,7 +6762,7 @@ async function ctnTakeSheet(file){
 // File di dati preparato a parte, {contenitori: [{id, ...}]}: aggiunge solo quello che manca, non sovrascrive niente.
 async function ctnImport(file){
   const list = (JSON.parse(await file.text()) || {}).contenitori, vuoto = x=>x==null || x==='';
-  if(!Array.isArray(list) || !list.length || list.some(d=>!/^(config|[msv]_[\w-]+)$/.test(d.id || ''))) throw new Error('il file non contiene i dati dei contenitori');
+  if(!Array.isArray(list) || !list.length || list.some(d=>!/^(config|[msuv]_[\w-]+)$/.test(d.id || ''))) throw new Error('il file non contiene i dati dei contenitori');
   const unisci = (mio, nuovo)=>{ const o = { ...(mio || {}) }; Object.entries(nuovo || {}).forEach(([k, v])=>{ if(vuoto(o[k])) o[k] = v; }); return o; };
   let n = 0;
   for(const { id, ...d } of list){
@@ -6805,6 +6825,9 @@ function ctnFormHtml(st){
   }
   if(e.kind==='mov') return ctnForm(esc((st.contenitori.find(x=>x.id===e.id) || {}).nome), `<div class="field-row"><div><label>Cosa vuoi registrare</label><select name="verso"><option value="-1">Soldi spesi da qui</option><option value="1">Soldi aggiunti qui</option></select></div>${ctnMoney('importo', 'Importo', '')}</div>
       <div class="field-row">${ctnField('data', 'Data', todayISO(), 'type="date" required')}${ctnField('nota', 'Nota', '', 'placeholder="Es. bolletta luce"')}</div>`);
+  if(e.kind==='usc') return ctnForm('F24 o altra spesa già pagata', `<div class="fc-note" style="margin-bottom:8px;">Serve solo per la tabella mese per mese. Le scadenze segnate come pagate ci sono già.</div>
+      <div class="field-row"><div><label>Cosa hai pagato</label><select name="genere"><option value="f24">F24</option><option value="altro">Altra spesa (es. commercialista)</option></select></div>${ctnMoney('importo', 'Importo', '')}</div>
+      <div class="field-row">${ctnField('data', 'Pagato il', todayISO(), 'type="date" required')}${ctnField('nota', 'Nota')}</div>`);
   if(e.kind==='scad'){
     const s = st.scadenze.find(x=>x.id===e.id) || {};
     return ctnForm(s.id ? 'Modifica la scadenza' : 'Nuova scadenza', `<div class="field-row">${ctnField('nome', 'Cosa devi pagare', s.nome, 'required')}${ctnField('data', 'Entro il', s.data, 'type="date" required')}</div>
@@ -6822,7 +6845,7 @@ function ctnView(){
   q.mesi = q.mesi.filter(x=>!x.storico);
   const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
-  const top = ctnEdit && ['fatt', 'cont', 'mov'].includes(ctnEdit.kind), form = ctnFormHtml(st);
+  const top = ctnEdit && ['fatt', 'cont', 'mov'].includes(ctnEdit.kind), usc = ctnEdit && ctnEdit.kind==='usc', form = ctnFormHtml(st);
   return `<div id="ctnRoot"><h2 class="ctn-title">Contenitori</h2>
     <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong> o il foglio Excel delle spese di casa</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
@@ -6830,11 +6853,12 @@ function ctnView(){
     ${m ? ctnMeseHtml(q, m) : ''}
     ${pross ? ctnProssHtml(st, pross, insieme) : ''}
     ${ctnBoxesHtml(st, q, m)}
-    ${!top ? form : ''}
+    ${!top && !usc ? form : ''}
     ${ctnVersHtml(st)}
     ${ctnScadHtml(st, q)}
     ${ctnPrevHtml(st)}
-    ${ctnStoriciHtml(righe)}
+    ${usc ? form : ''}
+    ${ctnStoriciHtml(st, righe)}
     ${ctnMovHtml(st)}
     ${ctnCasaHtml(st)}
     ${ctnImpHtml(st)}</div>`;
@@ -6907,25 +6931,46 @@ function ctnVersHtml(st){
       ${p.accInps ? r('Acconti INPS già versati', '−'+fmtEuro(round2(p.accInps))) : ''}</div>
       <div class="fc-note">Nel ${scelto} paghi il saldo del ${p.anno}, due acconti uguali per il ${scelto} e le rate fisse INPS.</div></details></div>`;
 }
-// Quanto e' stato messo da parte ogni mese: quote dei mesi chiusi + soldi aggiunti a mano (data del movimento).
-// Il progressivo parte dai saldi iniziali e non scala i soldi spesi.
-function ctnAccantonato(st, mesi){
-  const agg = {}; st.movimenti.filter(v=>v.importo > 0).forEach(v=>{ const k = v.data.slice(0,7); agg[k] = (agg[k] || 0) + v.importo; });
-  let prog = st.contenitori.reduce((s,c)=>s + (Number(c.saldoIniziale) || 0), 0);
-  return [...new Set([...mesi.map(m=>m.mese), ...Object.keys(agg)])].sort().map(mese=>{
-    const m = mesi.find(x=>x.mese===mese), acc = round2((m && m.chiuso && !m.storico ? m.acc : 0) + (agg[mese] || 0));
-    prog = round2(prog + acc);
-    return { mese, fatt: m ? m.fatt : [], lordo: m ? m.lordo : 0, acc, prog, aperto: !!m && !m.chiuso };
-  });
+// Spese di casa di un mese: quelle vere se il foglio e' stato letto dopo la fine del mese (le voci senza tabella mensile
+// divise per 12; la tabella del mutuo e' il doppio della quota pagata, quindi conta la proporzione), altrimenti la media.
+function ctnCasaMese(st, ym){
+  const y = ym.slice(0,4), k = +ym.slice(5) - 1;
+  if(!((st.casa.lettoIl || '').slice(0,7) > ym) || !st.casa.anni.includes(y)) return round2(ctnVoci(st).reduce((s,v)=>s + v.mensile, 0));
+  return round2(st.casa.voci.reduce((s,v)=>{ const a = (v.importi || {})[y] || 0, p = (v.mesi || {})[y], tot = p ? p.reduce((x,z)=>x + z, 0) : 0; return s + (tot ? a * p[k] / tot : a / 12); }, 0));
 }
-function ctnStoriciHtml(righe){
+// Quanto e' rimasto davvero ogni mese: incassato meno auto, casa, F24 (uscite + scadenze pagate) e altre spese.
+function ctnAccantonato(st, mesi){
+  const usc = st.uscite || [], pag = st.scadenze.filter(s=>s.pagata), tutti = mesi.map(m=>m.mese).sort(), out = [];
+  if(!tutti.length) return out;
+  const somma = (g, ym)=>usc.filter(u=>u.genere===g && u.data.startsWith(ym)).reduce((s,u)=>s + u.importo, 0);
+  let prog = 0;
+  for(let ym = tutti[0]; ym <= tutti[tutti.length - 1]; ym = ymAdd(ym, 1)){
+    const m = mesi.find(x=>x.mese===ym), fatt = m ? m.fatt : [], r = { mese: ym, fatt, aperto: ym >= todayISO().slice(0,7) };
+    r.inc = round2((m ? m.netto : 0) + somma('incasso', ym));
+    r.auto = m ? (m.storico ? ctnNoleggio(fatt, st.imp) : m.noleggio) : 0;
+    r.casa = ctnCasaMese(st, ym);
+    r.f24 = round2(somma('f24', ym) + somma('altro', ym) + pag.filter(s=>s.pagata.startsWith(ym)).reduce((s,x)=>s + (x.importo || 0), 0));
+    r.acc = round2(r.inc - r.auto - r.casa - r.f24);
+    r.prog = prog = round2(prog + r.acc);
+    out.push(r);
+  }
+  return out;
+}
+function ctnStoriciHtml(st, righe){
   if(!righe.length) return '';
-  const v = n=>n ? fmtEuro(n) : '—';
+  const y = righe[righe.length - 1].mese.slice(0,4), anno = righe.filter(r=>r.mese.startsWith(y)), tot = k=>round2(anno.reduce((s,r)=>s + r[k], 0)), col = ['inc', 'auto', 'casa', 'f24', 'acc', 'prog'];
+  const nomi = { inc:'Incassato', auto:'Auto', casa:'Casa', f24:'F24 e altro', acc:'Accantonato', prog:'Progressivo' };
+  const val = (k, n)=>['auto', 'casa', 'f24'].includes(k) ? (n ? '−'+fmtEuro(n) : '—') : fmtEuro(n).replace(/^-/, '−');
+  const celle = r=>col.map(k=>`<span data-l="${nomi[k]}" class="${k==='acc' ? 'forte' : ''} ${['acc', 'prog'].includes(k) && r[k] < 0 ? 'pdf-warn' : ''}">${r[k]==null ? '' : val(k, r[k])}</span>`).join('');
+  const usc = st.uscite, gen = { f24:'F24', altro:'Altra spesa', incasso:'Differenza di incasso' };
   return `<details class="card" data-ctn-det="storici" ${ctnOpen.has('storici') ? 'open' : ''}><summary><strong>Fatture e soldi accantonati, mese per mese</strong></summary>
-    <div class="ctn-prev fatt-th"><span>Mese</span><span>Fatturato</span><span>Accantonato</span><span>Progressivo</span></div>
-    ${righe.slice().reverse().map(r=>`<div class="ctn-prev"><span>${monthLabel(r.mese)}${r.fatt.map(f=>`<small>${f.id ? `${fmtDate(f.data)} · ${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}` : 'Fattura prevista'}</small>`).join('')}</span>
-      <span>${v(r.lordo)}</span><span>${v(r.acc)}${r.aperto ? '<small>mese da chiudere</small>' : ''}</span><strong>${v(r.prog)}</strong></div>`).join('')}
-    <div class="fc-note" style="margin-top:6px;">Accantonato: i mesi chiusi con «Ho accantonato» e i soldi aggiunti con «muovi soldi». Il progressivo non toglie quello che poi spendi.</div></details>`;
+    <div class="ctn-mesi fatt-th"><span>Mese</span>${col.map(k=>`<span>${nomi[k]}</span>`).join('')}</div>
+    ${righe.slice().reverse().map(r=>`<div class="ctn-mesi"><span>${monthLabel(r.mese)}${r.aperto ? ' (in corso)' : ''}${r.fatt.map(f=>`<small>${f.id ? `${fmtDate(f.data)} · ${esc(f.numero || 'Fattura')} ${ctnLink('editfatt', 'modifica', f.id)}` : 'Fattura prevista'}</small>`).join('')}</span>${celle(r)}</div>`).join('')}
+    <div class="ctn-mesi tot"><span>Totale ${y}</span>${celle({ ...Object.fromEntries(col.map(k=>[k, tot(k)])), prog: null })}</div>
+    <div class="fc-note" style="margin:8px 0;">Accantonato = incassato meno auto, casa e F24. È il massimo che puoi aver messo via: la spesa di tutti i giorni non è contata. ${st.casa.voci.some(v=>v.mesi) ? '' : 'Per avere le spese di casa vere di ogni mese trascina di nuovo il foglio Excel. '}L'auto conta nel mese della sua fattura, anche se la paghi dopo.</div>
+    ${usc.length ? `<details data-ctn-det="usc" ${ctnOpen.has('usc') ? 'open' : ''}><summary>F24 e altre spese (${usc.length})</summary>
+      ${usc.map(u=>`<div class="fatt-order"><span>${fmtDate(u.data)} · ${u.nota ? esc(u.nota) : gen[u.genere]}</span><span>${fmtEuro(u.importo)} ${ctnAsk('delusc:'+u.id, 'delusc', u.id, 'elimina', 'Eliminare?')}</span></div>`).join('')}</details>` : ''}
+    <div style="margin-top:8px;">${ctnBtn('newusc', '+ F24 o altra spesa')}</div></details>`;
 }
 function ctnScadHtml(st, q){
   const cur = todayISO().slice(0,4), manca = [cur, String(+cur + 1)].filter(y=>!st.scadenze.some(s=>s.data.startsWith(y)) && ctnScadenzeAnno(y).some(s=>s.data >= todayISO()));
@@ -6998,6 +7043,10 @@ async function ctnSubmit(form){
     if(!d.data) throw new Error('Indica la data.');
     await ctnWrite('v_'+ctnUid(), { tipo:'movimento', data: d.data, contenitore: e.id, importo: Math.abs(ctnNum(d.importo, 'Importo', true)) * Number(d.verso), nota: d.nota });
   }
+  if(e.kind==='usc'){
+    if(!d.data) throw new Error('Indica la data.');
+    await ctnWrite('u_'+ctnUid(), { tipo:'uscita', data: d.data, genere: d.genere, importo: Math.abs(ctnNum(d.importo, 'Importo', true)), nota: d.nota });
+  }
   if(e.kind==='scad'){
     const s = ctnDocs.get(e.id) || { tipo:'scadenza', auto: false, pagata: '' };
     if(!d.nome || !d.data) throw new Error('Indica cosa devi pagare ed entro quando.');
@@ -7027,6 +7076,7 @@ const ctnAct = {
     for(const m of st.movimenti.filter(x=>x.contenitore===id)) await ctnDel(m.id);
     await ctnSaveCfg({ contenitori: st.contenitori.filter(c=>c.id!==id) }); ctnEdit = null;
   },
+  newusc: ()=>{ ctnEdit = { kind:'usc' }; }, delusc: id=>ctnDel(id),
   newscad: ()=>{ ctnEdit = { kind:'scad' }; }, editscad: id=>{ ctnEdit = { kind:'scad', id }; }, versato: y=>{ ctnEdit = { kind:'versato', id: y }; },
   delscad: async id=>{ await ctnDel(id); ctnEdit = null; },
   pay: async id=>{ const d = ctnDocs.get(id); await ctnWrite(id, { ...d, importoPrima: d.stima ? null : d.importo ?? null, importo: ctnImporto({ ...d, id }, ctnState()), pagata: todayISO() }); },
