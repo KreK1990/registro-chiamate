@@ -316,7 +316,8 @@ Campi principali:
   colore neutro), forecast solo contorno tratteggiato, auto e fisso dei mesi futuri attenuati. Riquadro "Obiettivo":
   provvigioni maturate + in arrivo + forecast contro auto e fisso dell'anno ((auto+fisso) x 12), merce che manca
   (/ quota) e al mese fino a dicembre, anno successivo con confermati e forecast.
-- **Contenitori** (voce di menu `navCtn`, `view='contenitori'`, blocco omonimo prima della revisione del forecast,
+- **Contenitori** (tasto verde `navCtn` in testa alla barra laterale, accanto alle notifiche; tutta la sezione e' verde
+  per scelta dell'utente: `ctnTema`, `body.ctn-on`, variabili `--ctn*`, `view='contenitori'`, blocco omonimo prima della revisione del forecast,
   funzioni `ctn*`, 2026-12-11): sezione PERSONALE dell'utente, spenta per tutti; si accende in Impostazioni
   (`settings.contenitori.attivo`). Dal PDF della fattura (lordo, Enasarco, netto: `ctnParseFattura`) a quanto mettere
   da parte in ogni contenitore e quanto resta "pulito". Regime forfettario: INPS fissi + eccedenza sul minimale e

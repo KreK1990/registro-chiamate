@@ -2155,6 +2155,10 @@ await test('contenitori: spenta finché non si accende, fattura da PDF, chiusura
   await page.evaluate(() => { fatture.set('2026-11', { id: '2026-11', stato: 'emessa', totale: 2100, righe: [], voci: [] }); });
   await page.click('#navCtn');
   await page.waitForSelector('#ctnRoot');
+  const col = () => page.evaluate(() => [getComputedStyle(document.querySelector('#main')).getPropertyValue('--accent').trim(), document.querySelector('meta[name=theme-color]').content, document.body.classList.contains('ctn-on')].join());
+  const verde = await col(); await page.click('#navContacts'); const blu = await col(); await page.click('#navCtn');
+  expect(/true$/.test(verde) && /false$/.test(blu) && verde.split(',')[0] !== blu.split(',')[0] && verde.split(',')[1] !== blu.split(',')[1], 'sezione verde, resto blu: ' + verde + ' / ' + blu);
+  expect(!/Quanto verserai/.test(await ctnTxt(page)), 'senza fatture niente stima dei versamenti');
   // PDF trascinato
   await ctnDrop(page, 'fattura.pdf', fakeInvoicePdf());
   await page.waitForSelector('#ctnForm [name=lordo]');

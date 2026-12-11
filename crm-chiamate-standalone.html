@@ -22,6 +22,7 @@
 :root{
   --bg:#EEEEEE; --panel:#FFFFFF; --border:#D3DBE5; --border-strong:#BEC8DA; --text:#1A1A1A; --muted:#5F6B77; --trend-1:#2a6fb0; --trend-2:#b97f00;
   --pers:#2E7D4F; --pers-soft:#E2F1E7;
+  --ctn:#0E6B57; --on-ctn:#FFFFFF; --ctn-soft:#DCEFE8; --ctn-bg:#D9EBE3; --ctn-panel:#FFFFFF; --ctn-border:#BFD9CE; --ctn-border-strong:#9CC2B3;
   --accent:#00487E; --accent-soft:#E3E9F1; --on-accent:#FFFFFF; --brand-yellow:#DC9D00; --danger:#B3261E;
   --net-acq:#00487E; --net-tratt:#2F78B7; --net-cont:#8DB6DD; --net-rub:#E2E6EA; --net-stroke:#3B4D5E;
   --serif:"Fira Sans Condensed","Arial Narrow",sans-serif;
@@ -34,6 +35,7 @@
     --bg:#0D1822; --panel:#14222F; --border:#27394B; --border-strong:#34506A; --text:#E6ECF2; --muted:#98A8B8; --trend-1:#4a8acb; --trend-2:#c08a10;
     --accent:#7DB2E3; --accent-soft:#1B3246; --on-accent:#0D1822; --danger:#F08C80;
     --pers:#7CCB9A; --pers-soft:#17331F;
+    --ctn:#5FC9A6; --on-ctn:#0B1F19; --ctn-soft:#1B3B31; --ctn-bg:#0B1F19; --ctn-panel:#122C24; --ctn-border:#25493D; --ctn-border-strong:#356855;
     --net-acq:#A9CEF2; --net-tratt:#5E97CF; --net-cont:#2F5C88; --net-rub:#33404C; --net-stroke:#C9D6E2;
   }
   :root:not([data-theme="light"]) .followup.due{background:#3E1F1C;}
@@ -42,6 +44,7 @@
   --bg:#0D1822; --panel:#14222F; --border:#27394B; --border-strong:#34506A; --text:#E6ECF2; --muted:#98A8B8; --trend-1:#4a8acb; --trend-2:#c08a10;
   --accent:#7DB2E3; --accent-soft:#1B3246; --on-accent:#0D1822; --danger:#F08C80;
   --pers:#7CCB9A; --pers-soft:#17331F;
+    --ctn:#5FC9A6; --on-ctn:#0B1F19; --ctn-soft:#1B3B31; --ctn-bg:#0B1F19; --ctn-panel:#122C24; --ctn-border:#25493D; --ctn-border-strong:#356855;
   --net-acq:#A9CEF2; --net-tratt:#5E97CF; --net-cont:#2F5C88; --net-rub:#33404C; --net-stroke:#C9D6E2;
 }
 html{scroll-padding-top:env(safe-area-inset-top,0px);}
@@ -245,6 +248,16 @@ mark.hl{background:#fff176;color:#1a1a1a;border-radius:2px;padding:0 1px;}
 .fatt-voce input{padding:5px 8px;}
 .fatt-total{display:flex;justify-content:space-between;align-items:baseline;margin-top:10px;padding-top:8px;border-top:2px solid var(--accent);font-size:15px;}
 .fatt-total strong{font-size:18px;color:var(--accent);}
+.btn.ctn-nav{background:var(--ctn);border-color:var(--ctn);color:var(--on-ctn);}
+.btn.ctn-nav.active{box-shadow:inset 0 -3px 0 var(--brand-yellow);}
+body.ctn-on .main-col,body.ctn-on .topbar{--accent:var(--ctn);--on-accent:var(--on-ctn);--accent-soft:var(--ctn-soft);--bg:var(--ctn-bg);--panel:var(--ctn-panel);--border:var(--ctn-border);--border-strong:var(--ctn-border-strong);background:var(--bg);}
+body.ctn-on .topbar{background:var(--ctn);border-color:var(--ctn);}
+body.ctn-on .topbar .topbar-title{color:var(--on-ctn);}
+body.ctn-on .topbar .menu-btn{background:var(--panel);}
+#ctnRoot h3{color:var(--accent);}
+#ctnRoot .ctn-title{margin:-28px -32px 20px;padding:14px 32px;background:var(--accent);color:var(--on-accent);}
+#ctnRoot .fc-tile:nth-child(2){border-top:1px solid var(--border);}
+body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);background:var(--panel);border:1px solid var(--border);margin-bottom:18px;}
 .ctn-resta{background:var(--accent);color:var(--on-accent);padding:22px 24px;display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:13.5px;}
 .ctn-resta.sotto{background:var(--danger);}
@@ -964,6 +977,7 @@ h2{color:var(--accent);font-weight:800;}
   .fatt-row .fatt-cells > :nth-child(5){grid-column:3;grid-row:1 / span 3;}
   .fatt-orders{margin-left:0;}
   .fatt-voce{grid-template-columns:minmax(0,1fr) 92px auto;}
+  #ctnRoot .ctn-title{display:none;}
   .ctn-hero{grid-template-columns:minmax(0,1fr);}
   .ctn-grid{grid-template-columns:minmax(0,1fr);}
   .ctn-scad{grid-template-columns:82px minmax(0,1fr) auto;}
@@ -1050,7 +1064,10 @@ h2{color:var(--accent);font-weight:800;}
         <h1>Registro</h1>
         <div class="brand-sub">Contatti &amp; chiamate</div>
         <div class="user-line" id="userLine"></div>
-        <button class="btn secondary block" id="notifBtn" style="margin-top:10px;font-size:11px;padding:6px;">Attiva notifiche</button>
+        <div class="head-actions" style="margin-top:10px;">
+          <button class="btn secondary" id="notifBtn">Attiva notifiche</button>
+          <button class="btn ctn-nav hidden" id="navCtn">Contenitori</button>
+        </div>
         <div class="head-actions">
           <button class="btn secondary" id="calLinkBtn">Link calendario</button>
           <button class="btn secondary" id="logoutBtn">Esci</button>
@@ -1068,7 +1085,6 @@ h2{color:var(--accent);font-weight:800;}
         <button id="navMap">Mappa</button>
         <button id="navForecast">Forecast</button>
         <button id="navDashboard">Dashboard</button>
-        <button id="navCtn" class="hidden">Contenitori</button>
         <button id="navSettings">Impostazioni</button>
       </div>
       <div class="sidebar-today" id="sidebarToday"></div>
@@ -1422,6 +1438,7 @@ function renderMain(){
   const main = document.getElementById('main');
   if(view!=='call' || tableDetailCallId) navTrack();
   updateMapReturnBtn();
+  ctnTema(view==='contenitori' && !tableDetailCallId);
   if(view!=='map') stopMyPosition();
   if(view!=='rete') stopReteGraph();
   queueMicrotask(()=>{ mountPlanners(); mountTrips(); mountZoneMap(); hlSearch(); });   // agende per pianificare nei moduli appena disegnati
@@ -6482,6 +6499,11 @@ const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
 function ctnNav(){ document.getElementById('navCtn')?.classList.toggle('hidden', !ctnOn()); }
+// Tutta la sezione in verde (anche la barra della finestra), per distinguerla dal resto del programma.
+function ctnTema(on){
+  document.body.classList.toggle('ctn-on', on);
+  const m = document.querySelector('meta[name=theme-color]'); if(m) m.content = on ? '#0E6B57' : '#00487E';
+}
 function onCtnSnapshot(snap){
   ctnDocs = new Map(snap.docs.map(d=>[d.id, d.data()]));
   ctnRefresh();
@@ -6543,7 +6565,7 @@ function ctnAnno(st, y){
   const i = st.imp, Y = String(y), reg = st.mesi.filter(m=>m.mese.startsWith(Y)).flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese })));
   const attese = Y===todayISO().slice(0,4) ? ctnAttese(st, 12).filter(f=>f.mese.startsWith(Y)) : [], ff = [...reg, ...attese];
   st.anni.set(y, null);
-  if(!ff.length) return null;
+  if(!ff.length || !st.mesi.length) return null;   // archivio vuoto: niente stima su soli incassi previsti
   const v = { contributi: 0, accInps: 0, accTasse: 0, crediti: 0, ...(st.versato[Y] || {}) };
   const lordo = ff.reduce((s,f)=>s+f.lordo, 0), enasarco = ff.reduce((s,f)=>s+f.enasarco, 0), reddito = lordo * i.coeff / 100;
   const redGs = ff.filter(f=>ctnGs(f, i)).reduce((s,f)=>s+f.lordo, 0) * i.coeff / 100;
@@ -6781,7 +6803,7 @@ function ctnView(){
   const m = q.mesi.find(x=>x.mese===ctnMese) || q.mesi[q.mesi.length - 1];
   ctnMese = m ? m.mese : null;
   const top = ctnEdit && ['fatt', 'cont', 'mov'].includes(ctnEdit.kind), form = ctnFormHtml(st);
-  return `<div id="ctnRoot"><h2 style="margin-bottom:12px;">Contenitori</h2>
+  return `<div id="ctnRoot"><h2 class="ctn-title">Contenitori</h2>
     <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong> o il foglio Excel delle spese di casa</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
     ${top ? form : ''}
@@ -13038,7 +13060,7 @@ document.getElementById('navAppt').addEventListener('click', ()=>{
   renderMain();
 });
 document.getElementById('navSettings').addEventListener('click', goSettings);
-document.getElementById('navCtn').addEventListener('click', ()=>{ view='contenitori'; tableDetailCallId=null; setActiveTab('navCtn'); renderMain(); });
+document.getElementById('navCtn').addEventListener('click', ()=>{ setDrawer(false); view='contenitori'; tableDetailCallId=null; setActiveTab('navCtn'); renderMain(); });
 document.getElementById('navMap').addEventListener('click', ()=>{ view='map'; tableDetailCallId=null; mapReturn=null; setActiveTab('navMap'); renderMain(); });
 document.getElementById('navDeliveries').addEventListener('click', ()=>{ view='deliveries'; tableDetailCallId=null; delEdit=null; setActiveTab('navDeliveries'); renderMain(); });
 document.getElementById('main').addEventListener('click', onInviteClick, true);
@@ -13058,7 +13080,7 @@ function updateNotifBtn(){
   if(!btn) return;
   if(typeof Notification==='undefined'){ btn.style.display='none'; return; }
   if(Notification.permission==='granted'){ btn.textContent='Notifiche attive'; btn.disabled=true; }
-  else if(Notification.permission==='denied'){ btn.textContent='Notifiche bloccate dal browser'; btn.disabled=true; }
+  else if(Notification.permission==='denied'){ btn.textContent='Notifiche bloccate'; btn.title='Bloccate dal browser'; btn.disabled=true; }
   else { btn.textContent='Attiva notifiche'; btn.disabled=false; }
 }
 const notifiedFollowUps = new Set();
