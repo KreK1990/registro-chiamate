@@ -6514,11 +6514,11 @@ function bindFatt(main){
 const CTN_DEF = { aliquota: 15, riduzione: 0, coeff: 62, minimale: 18808, aliqInps: 24.48, maternita: 7.44, enasarco: 8.5, annoCasa: '', aliqGs: 26.07, commDal: '', inizio: '' };
 const CTN_BASE = [{ id:'inps', nome:'Contributi INPS', tipo:'inps', saldoIniziale: 0 }, { id:'tasse', nome:'Imposta sostitutiva', tipo:'tasse', saldoIniziale: 0 }];
 const CTN_FISC = ['inps', 'tasse'], CTN_BOLLO = 2, CTN_MESI_PREV = 6;
-let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '';
+let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '', ctnSpeseFiltro = { casa: '', voce: '' };
 const ctnOpen = new Set();
 const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
+function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnSpeseFiltro = { casa: '', voce: '' }; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
 function ctnNav(){ document.getElementById('navCtn')?.classList.toggle('hidden', !ctnOn()); }
 // Tutta la sezione in verde (anche la barra della finestra), per distinguerla dal resto del programma.
 function ctnTema(on){
@@ -6652,6 +6652,20 @@ function ctnSpese(st, oggi = todayISO()){
       out.push({ ...s, id: s.id+'@'+ym, data: d, pagata: d, mese: ym, copia: true, pdf: [] });
     }
   });
+  return out;
+}
+// Due spese che sembrano la stessa: stessa casa e voce, importo entro 3 euro (commissioni, arrotondamenti), date entro 8
+// mesi (un avviso pagato in ritardo). Non lo sono due bollette con periodi diversi ne' due della stessa fornitura a mesi diversi.
+function ctnForseStessa(a, b){
+  if(!ctnStessaVoce(a, b) || Math.abs(a.importo - b.importo) > 3 || !a.importo || !b.importo) return false;
+  const giorni = Math.abs(new Date(a.data) - new Date(b.data)) / 864e5;
+  if(giorni > 240 || (a.dal && b.dal && (a.dal!==b.dal || a.al!==b.al))) return false;
+  return !((a.chiave || '')===(b.chiave || '') && giorni > 20);
+}
+// Possibili doppioni tra le spese registrate: id -> l'altra spesa.
+function ctnDoppioni(spese){
+  const out = new Map(), l = spese.filter(s=>!s.ripeti);
+  l.forEach((a, i)=>l.slice(i + 1).forEach(b=>{ if(ctnForseStessa(a, b)){ out.set(a.id, b); out.set(b.id, a); } }));
   return out;
 }
 // Bollette che dovrebbero gia' essere arrivate: per ogni voce con almeno due spese (non ripetute), l'intervallo tipico
@@ -6817,6 +6831,7 @@ function ctnData(s){
 }
 // Scadenza scritta nel nome del file ("... 16 DICEMBRE.pdf"): l'anno piu' vicino a oggi.
 function ctnDataDaNome(nome){
+  const iso = /(20\d\d)[_.-](\d{2})[_.-](\d{2})/.exec(nome || ''); if(iso) return ctnData(`${iso[3]}/${iso[2]}/${iso[1]}`);
   const d = new RegExp('(\\d{1,2})[ _.-]+('+MONTHS_LONG.join('|')+')', 'i').exec(nome || ''), y = +todayISO().slice(0,4);
   return d ? [y - 1, y, y + 1].map(a=>`${a}-${String(MONTHS_LONG.indexOf(d[2].toLowerCase()) + 1).padStart(2,'0')}-${d[1].padStart(2,'0')}`).sort((a,b)=>Math.abs(new Date(a) - new Date(todayISO())) - Math.abs(new Date(b) - new Date(todayISO())))[0] : '';
 }
@@ -6903,7 +6918,7 @@ function ctnParseBolletta(lines, nome){
   const pagata = pagataIl || (sdd && scadenza ? scadenza : ''), avvisi = [];
   if(importo==null) avvisi.push('Totale da pagare non trovato: scrivilo a mano.');
   if(!pagata && !scadenza) avvisi.push('Scadenza non trovata: controlla la data.');
-  return { casaSpesa: true, voce: ctnVoceDa(t), importo, data: pagata || scadenza || emessa || ctnDataDaNome(nome) || todayISO(), pagata, dal: per ? ctnData(per[1]) : '', al: per ? ctnData(per[2]) : '',
+  return { casaSpesa: true, voce: ctnVoceDa(t), importo, data: pagata || scadenza || emessa || ctnDataDaNome(nome) || (per ? ctnData(per[2]) : '') || todayISO(), pagata, dal: per ? ctnData(per[1]) : '', al: per ? ctnData(per[2]) : '',
     chiave, fornitore: forn ? forn[1] : '', luogo: i >= 0 ? lines.slice(i, i + 3).join(' ') : '', testo: t, avvisi };
 }
 // Casa e voce proposte: la regola salvata per la fornitura, altrimenti il nome di una casa vicino all'indirizzo di fornitura
@@ -7219,25 +7234,37 @@ function ctnAccantonato(st, mesi){
   return out;
 }
 // Riquadro "Spese delle case": totale dell'anno e media al mese, per casa (con quanto c'e' nel suo contenitore), per voce
-// con l'anno prima (registrato, o dal foglio Excel), bollette che mancano, spese da pagare, mese per mese e l'elenco con i PDF.
+// con l'anno prima (registrato, o dal foglio Excel), bollette che mancano, spese da pagare, possibili doppioni, mese per mese
+// e l'elenco con i PDF. Filtri per casa e per voce (`ctnSpeseFiltro`, richiesta dell'utente 2026-12-13) su tutto il riquadro.
 function ctnSpeseHtml(st, q){
-  const tutte = ctnSpese(st), oggi = todayISO(), cur = oggi.slice(0,4);
-  const anni = [...new Set([cur, ...tutte.map(s=>s.mese.slice(0,4))])].sort().reverse(), y = anni.includes(ctnSpeseAnno) ? ctnSpeseAnno : cur, prec = String(+y - 1);
+  const fc = ctnSpeseFiltro, ok = s=>(!fc.casa || normName(s.casa)===fc.casa) && (!fc.voce || normName(s.voce)===fc.voce);
+  const tutteTutte = ctnSpese(st), tutte = tutteTutte.filter(ok), oggi = todayISO(), cur = oggi.slice(0,4);
+  const anni = [...new Set([cur, ...tutteTutte.map(s=>s.mese.slice(0,4))])].sort().reverse(), y = anni.includes(ctnSpeseAnno) ? ctnSpeseAnno : cur, prec = String(+y - 1);
   const head = `<div class="ctn-head"><h3>Spese delle case${anni.length > 1 ? ` nel <select id="ctnSpeseAnno" style="width:auto;padding:2px 6px;" aria-label="Anno delle spese">${anni.map(a=>`<option ${a===y ? 'selected' : ''}>${a}</option>`).join('')}</select>` : ''}</h3><span class="todo-actions">${ctnBtn('file', 'Carica bollette o F24')}${ctnBtn('newspesa', '+ Spesa')}</span></div>`;
   if(!st.spese.length) return `<div class="card">${head}<div class="fc-note">Trascina qui i PDF delle bollette (luce, gas, telefono, internet), gli F24 di IMU e TARI o le ricevute pagoPA: leggo importo, date e periodo, tu confermi casa e voce, e il PDF resta salvato con la spesa. Per le spese fisse senza PDF, come il mutuo, usa "+ Spesa" e spunta "uguale ogni mese".</div></div>`;
   const somma = l=>round2(l.reduce((a,s)=>a + s.importo, 0)), di = (l, g)=>l.filter(s=>normName(s.casa)===normName(g)), soloNome = g=>ctnNomeCasa(st, g).replace(/^Casa /, '');
   const anno = tutte.filter(s=>s.mese.startsWith(y)).sort((a,b)=>(b.pagata || b.data).localeCompare(a.pagata || a.data)), tot = somma(anno), mesi = y===cur ? +oggi.slice(5,7) : 12;
-  const gruppi = ctnCase(st).map(c=>c.gruppo); tutte.forEach(s=>{ if(!gruppi.some(g=>normName(g)===normName(s.casa))) gruppi.push(s.casa); });
+  const tutteCase = ctnCase(st).map(c=>c.gruppo); tutteTutte.forEach(s=>{ if(!tutteCase.some(g=>normName(g)===normName(s.casa))) tutteCase.push(s.casa); });
+  const gruppi = tutteCase.filter(g=>!fc.casa || normName(g)===fc.casa);
+  // voci per il filtro: quelle del foglio e quelle registrate, della casa scelta
+  const nomiVoci = new Map();
+  [...st.casa.voci.filter(v=>!fc.casa || normName(v.gruppo)===fc.casa).map(v=>v.voce), ...tutteTutte.filter(s=>!fc.casa || normName(s.casa)===fc.casa).map(s=>s.voce)].forEach(v=>{ if(!nomiVoci.has(normName(v))) nomiVoci.set(normName(v), v); });
+  const sel = (id, label, tuttiLabel, opts, val)=>`<label class="ctn-check">${label} <select id="${id}" style="width:auto;padding:2px 6px;">${[['', tuttiLabel], ...opts].map(([v, l])=>`<option value="${esc(v)}" ${v===val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const filtri = `<div class="todo-actions" style="margin-bottom:10px;align-items:center;">${sel('ctnSpCasa', 'Casa', 'Tutte', tutteCase.map(g=>[normName(g), soloNome(g)]), fc.casa)}
+    ${sel('ctnSpVoce', 'Categoria', 'Tutte', [...nomiVoci].sort((a,b)=>a[1].localeCompare(b[1])).map(([k, v])=>[k, v]), fc.voce)}${fc.casa || fc.voce ? ctnLink('spfiltro', 'togli i filtri', '') : ''}</div>`;
   const tile = (v, l)=>`<div class="fc-tile"><div class="fc-value">${v}</div><div class="fc-label">${l}</div></div>`;
-  const tiles = `<div class="fc-tiles" style="margin-bottom:10px;">${tile(fmtEuro(tot), `spese del ${y}${y===cur ? ' finora' : ''}`)}${tile(fmtEuro(round2(tot / mesi)), 'al mese, in media')}
+  const tiles = `<div class="fc-tiles" style="margin-bottom:10px;">${tile(fmtEuro(tot), `spese del ${y}${y===cur ? ' finora' : ''}${fc.casa || fc.voce ? ', con i filtri' : ''}`)}${tile(fmtEuro(round2(tot / mesi)), 'al mese, in media')}
     ${gruppi.map(g=>{ const c = ctnCasaDi(st, g); return tile(fmtEuro(somma(di(anno, g))), esc(ctnNomeCasa(st, g))+(c && q ? `<br>nel contenitore ${fmtEuro(round2(q.saldi[c.id] || 0))}` : '')); }).join('')}</div>`;
-  const manca = ctnMancanti(st).map(m=>`<div class="fatt-warn">Manca ${esc(m.voce)} di ${esc(soloNome(m.casa))}: l'ultima è del ${fmtDate(m.ultima.al || m.ultima.data)}, di solito ${m.ogni===1 ? 'ogni mese' : `ogni ${m.ogni} mesi`}.</div>`).join('');
-  const aperte = st.spese.filter(s=>!s.pagata).sort((a,b)=>a.data.localeCompare(b.data));
-  const daPagare = aperte.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Da pagare</strong>${aperte.map(s=>`<div class="fatt-order"><span class="${s.data < oggi ? 'pdf-warn' : ''}">entro il ${fmtDate(s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.nota ? ' · '+esc(s.nota) : ''}</span><span>${fmtEuro(s.importo)} ${ctnLink('payspesa', 'segna pagata', s.id)}</span></div>`).join('')}</div>` : '';
+  const manca = ctnMancanti(st).filter(ok).map(m=>`<div class="fatt-warn">Manca ${esc(m.voce)} di ${esc(soloNome(m.casa))}: l'ultima è del ${fmtDate(m.ultima.al || m.ultima.data)}, di solito ${m.ogni===1 ? 'ogni mese' : `ogni ${m.ogni} mesi`}.</div>`).join('');
+  const doppi = ctnDoppioni(st.spese), nDoppi = st.spese.filter(s=>doppi.has(s.id) && ok(s)).length;
+  const avvisoDoppi = nDoppi ? `<div class="fatt-warn">${nDoppi} spese sembrano contate due volte (stessa casa, voce e importo, a pochi mesi di distanza, per esempio un avviso e l'F24 con cui l'hai pagato): sono segnate con "doppione?" nell'elenco. Elimina quella in più.</div>` : '';
+  const aperte = st.spese.filter(s=>!s.pagata && ok(s)).sort((a,b)=>a.data.localeCompare(b.data));
+  const daPagare = aperte.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Da pagare</strong>${aperte.map(s=>`<div class="fatt-order"><span class="${s.data < oggi ? 'pdf-warn' : ''}">entro il ${fmtDate(s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.nota ? ' · '+esc(s.nota) : ''}${doppi.has(s.id) ? ` · <strong>forse già pagata il ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</strong>` : ''}</span><span>${fmtEuro(s.importo)} ${ctnLink('payspesa', 'segna pagata', s.id)} ${ctnLink('editspesa', 'modifica', s.id)}</span></div>`).join('')}</div>` : '';
   // per voce: anno scelto, anno prima (registrato o dal foglio) e ultima spesa
   const voci = g=>{
     const nomi = new Map();
-    [...st.casa.voci.filter(v=>normName(v.gruppo)===normName(g)).map(v=>v.voce), ...di(tutte, g).map(s=>s.voce)].forEach(v=>{ if(!nomi.has(normName(v))) nomi.set(normName(v), v); });
+    [...st.casa.voci.filter(v=>normName(v.gruppo)===normName(g)).map(v=>v.voce), ...di(tutte, g).map(s=>s.voce)].filter(v=>!fc.voce || normName(v)===fc.voce).forEach(v=>{ if(!nomi.has(normName(v))) nomi.set(normName(v), v); });
+    if(!nomi.size) return '';
     const righe = [...nomi].map(([k, v])=>{
       const mie = di(tutte, g).filter(s=>normName(s.voce)===k), a = mie.filter(s=>s.mese.startsWith(y)), p = mie.filter(s=>s.mese.startsWith(prec));
       const foglio = st.casa.voci.find(x=>normName(x.gruppo)===normName(g) && normName(x.voce)===k), pv = p.length ? somma(p) : foglio && (foglio.importi || {})[prec] != null ? (foglio.importi || {})[prec] : null;
@@ -7250,14 +7277,14 @@ function ctnSpeseHtml(st, q){
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
     return `<div class="ctn-prev" style="${col}"><span>${monthLabel(ym)}</span>${gruppi.map(g=>`<span>${di(l, g).length ? fmtEuro(somma(di(l, g))) : '—'}</span>`).join('')}<strong>${l.length ? fmtEuro(somma(l)) : '—'}</strong></div>`; }).join('');
-  const riga = s=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${fmtDate(s.dal)}–${fmtDate(s.al)}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}</span>
+  const riga = s=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${fmtDate(s.dal)}–${fmtDate(s.al)}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}</span>
     <span>${fmtEuro(s.importo)} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
-  return `<div class="card">${head}${tiles}${manca}${daPagare}
-    ${gruppi.map(voci).join('')}
+  return `<div class="card">${head}${filtri}${tiles}${avvisoDoppi}${manca}${daPagare}
+    ${gruppi.map(voci).join('') || '<div class="empty" style="padding:4px 0;">Nessuna spesa con questi filtri.</div>'}
     <div class="fc-note" style="margin:6px 0 4px;">Ogni spesa conta nel mese in cui è pagata. ${st.casa.voci.length ? `* dal foglio Excel. ` : ''}Le spese pagate da quando usi i contenitori escono dal contenitore della casa.</div>
     <details data-ctn-det="spmesi" ${ctnOpen.has('spmesi') ? 'open' : ''}><summary>Mese per mese</summary>
       <div class="ctn-prev fatt-th" style="${col}"><span>Mese</span>${gruppi.map(g=>`<span>${esc(soloNome(g))}</span>`).join('')}<span>Totale</span></div>${perMese}</details>
-    <details data-ctn-det="spelenco" ${ctnOpen.has('spelenco') ? 'open' : ''}><summary>Tutte le spese del ${y} (${anno.length})</summary>${anno.map(riga).join('') || '<div class="empty" style="padding:4px 0;">Nessuna spesa.</div>'}</details></div>`;
+    <details data-ctn-det="spelenco" ${ctnOpen.has('spelenco') ? 'open' : ''}><summary>Tutte le spese del ${y}${fc.casa || fc.voce ? ' con i filtri' : ''} (${anno.length})</summary>${anno.map(riga).join('') || '<div class="empty" style="padding:4px 0;">Nessuna spesa.</div>'}</details></div>`;
 }
 function ctnStoriciHtml(st, righe){
   if(!righe.length) return '';
@@ -7417,7 +7444,7 @@ async function ctnSalvaSpesa(d, f, st){
   const stessa = x=>x.id!==id && ctnStessaVoce(x, s);
   if(!id){
     if(st.spese.some(x=>stessa(x) && Math.abs(x.importo - importo) < 0.01 && ((x.pagata || x.data).slice(0,7)===(s.pagata || s.data).slice(0,7) || (s.al && x.al===s.al)))) throw new Error('Questa spesa è già registrata.');
-    const vicina = x=>stessa(x) && Math.abs(x.importo - importo) <= 3 && Math.abs(new Date(x.data) - new Date(s.data)) <= 90 * 864e5;
+    const vicina = x=>stessa(x) && ctnForseStessa(x, s);
     const pagataGia = !s.pagata && st.spese.find(x=>vicina(x) && x.pagata);
     if(pagataGia) throw new Error(`È già registrata come pagata il ${fmtDate(pagataGia.pagata)}: niente da aggiungere.`);
     const aperta = s.pagata && st.spese.find(x=>vicina(x) && !x.pagata);
@@ -7426,6 +7453,10 @@ async function ctnSalvaSpesa(d, f, st){
       ['dal', 'al', 'fornitore', 'nota', 'chiave'].forEach(k=>{ s[k] = s[k] || aperta[k] || ''; });
       s.pdf = [...(aperta.pdf || []), ...s.pdf];
     }
+  }
+  else if(s.pagata && !(ctnDocs.get(id) || {}).pagata){   // una spesa da pagare segnata ora come pagata
+    const gia = st.spese.find(x=>stessa(x) && x.pagata && ctnForseStessa(x, s));
+    if(gia) throw new Error(`Sembra già pagata il ${fmtDate(gia.pagata)} (${gia.voce}, ${fmtEuro(gia.importo)}${gia.nota ? ', '+gia.nota : ''}): se è la stessa spesa, eliminala invece di segnarla pagata.`);
   }
   id = id || 'h_'+ctnUid();
   if(f.file){
@@ -7487,7 +7518,9 @@ const ctnAct = {
     for(const p of s.pdf || []) await firebase.storage().ref(p.path).delete().catch(err=>{ if(err.code!=='storage/object-not-found') throw err; });
     await ctnDel(id); ctnEdit = null;
   },
-  payspesa: async id=>{ const s = ctnDocs.get(id); if(s) await ctnWrite(id, { ...s, pagata: todayISO() }); },
+  // si apre la spesa con la data di oggi da correggere: un avviso vecchio e' stato pagato quando era scaduto, non oggi
+  payspesa: id=>{ const s = ctnDocs.get(id); if(s) ctnEdit = { kind:'spesa', f: { ...s, id, pagata: todayISO(), avvisi: ['Scrivi il giorno in cui l\'hai pagata davvero.'] } }; },
+  spfiltro: ()=>{ ctnSpeseFiltro = { casa: '', voce: '' }; },
   pdfspesa: async k=>{
     const [id, i] = k.split('|'), p = ((ctnDocs.get(id) || {}).pdf || [])[+i]; if(!p) return true;
     const win = window.open('', '_blank');
@@ -7522,6 +7555,7 @@ function bindCtn(main){
       if(t.id==='ctnMese'){ ctnMese = t.value; t.blur(); renderMain(); }
       else if(t.id==='ctnAnnoVers'){ ctnAnnoVers = t.value; t.blur(); renderMain(); }
       else if(t.id==='ctnSpeseAnno'){ ctnSpeseAnno = t.value; t.blur(); renderMain(); }
+      else if(t.id==='ctnSpCasa' || t.id==='ctnSpVoce'){ ctnSpeseFiltro = { ...ctnSpeseFiltro, [t.id==='ctnSpCasa' ? 'casa' : 'voce']: t.value }; t.blur(); renderMain(); }
       else if(t.id==='ctnIncasso'){ t.blur(); await ctnSaveCfg({ incassi: { ...ctnState().incassi, [ds.comp]: t.value } }); ctnRefresh(); }
       else if(t.id==='ctnFc'){ ctnConFc = t.checked; renderMain(); }
       else if(t.id==='ctnAnno'){ t.blur(); await ctnSaveCfg({ imp: { ...ctnState().imp, annoCasa: t.value } }); ctnRefresh(); }

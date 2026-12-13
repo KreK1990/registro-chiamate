@@ -2395,6 +2395,10 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       manca: ctnMancanti(luce, '2026-12-13').map(m => [m.voce, m.ogni].join(' ')).join('|') + '/' + ctnMancanti(luce, '2026-09-20').length,
       saldo: ctnSaldi(saldi)['casa-mare'],
       casaMese: ['2026-10', '2026-11', '2026-12'].map(m => ctnCasaMese(casaMese, m)).join('|'),
+      doppi: (() => { const av = { id: 'av', casa: 'MARE', voce: 'TARI', importo: 95.6, data: '2024-12-05', pagata: '2026-12-13', chiave: '' }, f24 = { id: 'f', casa: 'MARE', voce: 'TARI', importo: 96, data: '2025-04-17', pagata: '2025-04-17', chiave: 'comune:Z999' };
+        const l1 = { id: 'l1', casa: 'MARE', voce: 'LUCE', importo: 60, data: '2026-10-01', pagata: '2026-10-01', dal: '2026-09-01', al: '2026-09-30', chiave: 'pod:X' }, l2 = { ...l1, id: 'l2', importo: 61, data: '2026-11-01', pagata: '2026-11-01', dal: '2026-10-01', al: '2026-10-31' };
+        const t1 = { id: 't1', casa: 'MARE', voce: 'TELEFONO', importo: 29.9, data: '2026-10-05', pagata: '2026-10-05', chiave: 'cliente:1' }, t2 = { ...t1, id: 't2', data: '2026-11-05', pagata: '2026-11-05' };
+        return [...ctnDoppioni([av, f24, l1, l2, t1, t2]).keys()].sort().join(' ') + '|' + ctnDataDaNome('2021_12_07_ENI_GAS.pdf'); })(),
       indovina: [ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).casa, ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).voce, ctnIndovina(base(), { luogo: 'Indirizzo di fornitura: Via Finta 1, Mare', testo: 'x\nMare', voce: 'luce' }).voce, ctnIndovina(base(), { testo: 'niente', voce: 'GAS' }).casa].join('|'),
     };
   });
@@ -2409,6 +2413,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.saldo === -100, 'saldo della casa: solo le spese pagate da quando si usano i contenitori: ' + r.saldo);
   expect(r.casaMese === '100|45.6|0', 'casa mese per mese, dalla prima spesa registrata: ' + r.casaMese);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
+  expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
 });
 
 await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che completa l\'avviso, doppioni', async () => {
@@ -2451,6 +2456,13 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.click('#ctnForm [type=submit]');
   await page.waitForFunction(() => /già registrata come pagata/.test(document.getElementById('ctnErr').textContent));
   await page.click('[data-ctn=cancel]');
+  // filtri per casa e categoria
+  await page.selectOption('#ctnSpCasa', 'lago');
+  await page.waitForFunction(() => ctnSpeseFiltro.casa === 'lago' && /con i filtri \(1\)/.test(document.querySelector('[data-ctn-det=spelenco]').innerText));
+  await page.selectOption('#ctnSpVoce', 'tari');
+  await page.waitForFunction(() => ctnSpeseFiltro.voce === 'tari' && /102,50/.test(document.querySelector('.fc-tiles').innerText));
+  await page.click('[data-ctn=spfiltro]');
+  await page.waitForFunction(() => !ctnSpeseFiltro.casa && !ctnSpeseFiltro.voce && /\(2\)/.test(document.querySelector('[data-ctn-det=spelenco] summary').innerText));
   // elenco, modifica ed eliminazione con il PDF
   const id = await page.evaluate(() => ctnState().spese.find(x => x.voce === 'LUCE').id), path = await page.evaluate(id => ctnDocs.get(id).pdf[0].path, id);
   await page.evaluate(() => { document.querySelector('[data-ctn-det=spelenco]').open = true; });
