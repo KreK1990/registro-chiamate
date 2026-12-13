@@ -2463,6 +2463,13 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForFunction(() => ctnSpeseFiltro.voce === 'tari' && /102,50/.test(document.querySelector('.fc-tiles').innerText));
   await page.click('[data-ctn=spfiltro]');
   await page.waitForFunction(() => !ctnSpeseFiltro.casa && !ctnSpeseFiltro.voce && /\(2\)/.test(document.querySelector('[data-ctn-det=spelenco] summary').innerText));
+  // clic su una voce: le spese che la compongono, con il loro PDF
+  await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
+  await page.waitForSelector('.ctn-spdett');
+  const dett = await page.evaluate(() => ({ t: document.querySelector('.ctn-spdett').innerText, pdf: document.querySelectorAll('.ctn-spdett [data-ctn=pdfspesa]').length }));
+  expect(/2026: una spesa, 45,60/.test(dett.t) && /45,60/.test(dett.t) && dett.pdf === 1 && /2025: (nessuna spesa|[^:\n]+ dal foglio Excel)/.test(dett.t), 'dettaglio della voce: ' + JSON.stringify(dett));
+  await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
+  await page.waitForFunction(() => !document.querySelector('.ctn-spdett'));
   // elenco, modifica ed eliminazione con il PDF
   const id = await page.evaluate(() => ctnState().spese.find(x => x.voce === 'LUCE').id), path = await page.evaluate(id => ctnDocs.get(id).pdf[0].path, id);
   await page.evaluate(() => { document.querySelector('[data-ctn-det=spelenco]').open = true; });

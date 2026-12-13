@@ -295,6 +295,10 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-voce{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:4px 0;border-top:1px solid var(--border);font-size:13px;}
 .ctn-voce input{width:96px;padding:4px 8px;text-align:right;}
 .ctn-ask{font-size:12.5px;color:var(--danger);}
+.ctn-spvoce{font-size:13px;padding:2px 0;text-align:left;}
+.ctn-spvoce small{color:var(--muted);}
+.ctn-spdett{margin:0 0 10px 12px;padding:4px 10px 6px;border-left:3px solid var(--border-strong);}
+.ctn-spdett-h{font-size:12.5px;font-weight:600;margin:6px 0 2px;}
 .net-row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border);}
 .net-row:last-child{border-bottom:none;}
 .net-main{flex:1;min-width:0;font-size:13.5px;}
@@ -6514,11 +6518,11 @@ function bindFatt(main){
 const CTN_DEF = { aliquota: 15, riduzione: 0, coeff: 62, minimale: 18808, aliqInps: 24.48, maternita: 7.44, enasarco: 8.5, annoCasa: '', aliqGs: 26.07, commDal: '', inizio: '' };
 const CTN_BASE = [{ id:'inps', nome:'Contributi INPS', tipo:'inps', saldoIniziale: 0 }, { id:'tasse', nome:'Imposta sostitutiva', tipo:'tasse', saldoIniziale: 0 }];
 const CTN_FISC = ['inps', 'tasse'], CTN_BOLLO = 2, CTN_MESI_PREV = 6;
-let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '', ctnSpeseFiltro = { casa: '', voce: '' };
+let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '', ctnSpeseFiltro = { casa: '', voce: '' }, ctnSpVoci = new Set();
 const ctnOpen = new Set();
 const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnSpeseFiltro = { casa: '', voce: '' }; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
+function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnSpeseFiltro = { casa: '', voce: '' }; ctnSpVoci.clear(); ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
 function ctnNav(){ document.getElementById('navCtn')?.classList.toggle('hidden', !ctnOn()); }
 // Tutta la sezione in verde (anche la barra della finestra), per distinguerla dal resto del programma.
 function ctnTema(on){
@@ -7269,10 +7273,15 @@ function ctnSpeseHtml(st, q){
       const mie = di(tutte, g).filter(s=>normName(s.voce)===k), a = mie.filter(s=>s.mese.startsWith(y)), p = mie.filter(s=>s.mese.startsWith(prec));
       const foglio = st.casa.voci.find(x=>normName(x.gruppo)===normName(g) && normName(x.voce)===k), pv = p.length ? somma(p) : foglio && (foglio.importi || {})[prec] != null ? (foglio.importi || {})[prec] : null;
       const ult = mie.filter(s=>!s.copia || s.mese <= oggi.slice(0,7)).sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data))[0];
-      return { v, a: a.length ? somma(a) : null, pv, daFoglio: !p.length && pv!=null, ult };
-    }).sort((x, z)=>(z.a || 0) - (x.a || 0));
+      return { v, k: normName(g)+'/'+k, a, p, tot: a.length ? somma(a) : null, pv, daFoglio: !p.length && pv!=null, foglio, ult };
+    }).sort((x, z)=>(z.tot || 0) - (x.tot || 0));
+    // dettaglio di una voce (clic sul nome): le spese di ogni anno con i loro file, o i numeri del foglio Excel
+    const anno_ = (l, a, r)=>l.length ? `<div class="ctn-spdett-h">${a}: ${l.length===1 ? 'una spesa' : l.length+' spese'}, ${fmtEuro(somma(l))}</div>${l.slice().sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data)).map(riga).join('')}`
+      : r.daFoglio && a===prec ? `<div class="ctn-spdett-h">${a}: ${fmtEuro(r.pv)} dal foglio Excel SPESE CASE</div><div class="fc-note">Il foglio ha solo il totale dell'anno, non le singole spese: per controllarlo serve il foglio stesso.</div>`
+      : `<div class="ctn-spdett-h">${a}: nessuna spesa registrata</div>`;
     return `<div class="ctn-prev fatt-th" style="margin-top:10px;"><span><strong>${esc(ctnNomeCasa(st, g))}</strong></span><span>${y}</span><span>${prec}</span><span>Ultima</span></div>
-      ${righe.map(r=>`<div class="ctn-prev"><span>${esc(r.v)}</span><span>${r.a==null ? '—' : fmtEuro(r.a)}</span><span>${r.pv==null ? '—' : fmtEuro(r.pv)+(r.daFoglio ? '*' : '')}</span><span>${r.ult ? `${fmtDate(r.ult.pagata || r.ult.data)}<br>${fmtEuro(r.ult.importo)}` : '—'}</span></div>`).join('')}`;
+      ${righe.map(r=>`<div class="ctn-prev"><span>${ctnBtn('spvoce', `${ctnSpVoci.has(r.k) ? '▾' : '▸'} ${esc(r.v)}${r.a.length ? ` <small>(${r.a.length})</small>` : ''}`, r.k, 'net-focus-btn ctn-spvoce')}</span><span>${r.tot==null ? '—' : fmtEuro(r.tot)}</span><span>${r.pv==null ? '—' : fmtEuro(r.pv)+(r.daFoglio ? '*' : '')}</span><span>${r.ult ? `${fmtDate(r.ult.pagata || r.ult.data)}<br>${fmtEuro(r.ult.importo)}` : '—'}</span></div>
+        ${ctnSpVoci.has(r.k) ? `<div class="ctn-spdett">${anno_(r.a, y, r)}${anno_(r.p, prec, r)}</div>` : ''}`).join('')}`;
   };
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
@@ -7521,6 +7530,7 @@ const ctnAct = {
   // si apre la spesa con la data di oggi da correggere: un avviso vecchio e' stato pagato quando era scaduto, non oggi
   payspesa: id=>{ const s = ctnDocs.get(id); if(s) ctnEdit = { kind:'spesa', f: { ...s, id, pagata: todayISO(), avvisi: ['Scrivi il giorno in cui l\'hai pagata davvero.'] } }; },
   spfiltro: ()=>{ ctnSpeseFiltro = { casa: '', voce: '' }; },
+  spvoce: k=>{ if(ctnSpVoci.has(k)) ctnSpVoci.delete(k); else ctnSpVoci.add(k); },
   pdfspesa: async k=>{
     const [id, i] = k.split('|'), p = ((ctnDocs.get(id) || {}).pdf || [])[+i]; if(!p) return true;
     const win = window.open('', '_blank');
