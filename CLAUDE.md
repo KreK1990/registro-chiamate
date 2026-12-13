@@ -342,9 +342,23 @@ Campi principali:
   in Gestione Separata (40%+40% di acconti solo se non si cambia gestione). Le scadenze senza importo prendono la stima
   (`ctnImporto`). `imp.inizio`: i mesi prima contano per tasse e contributi ma non per i contenitori ("mesi passati").
   Trascinando un .json si aggiungono i dati mancanti senza sovrascrivere (`ctnImport`).
+  **Spese delle case** (2026-12-13, riquadro `ctnSpeseHtml` sotto i contenitori; scelte dell'utente: PDF tenuto, le spese
+  scalano il contenitore della casa, il foglio Excel resta come storico): doc `h_*` tipo 'spesa' {casa (gruppo del foglio),
+  voce, importo, data, pagata (data o ''), dal, al, fornitore, nota, ripeti, fino, chiave, pdf [{path, nome}]}; PDF in
+  Storage `users/<uid>/contenitori/<id>-<t>.pdf`. Lettura in `ctnReadPdf`, prima di F24 fiscali e fattura: F24 con tributi
+  locali (`ctnParseTributi`: comune + codice 39xx/TEFA, ricevute ING/Agenzia o modello; uno per comune), pagoPA/CBILL
+  (`ctnParseCbill`), contabili di bonifico anche multiple (`ctnParseBonifico`: condominio -> SPESE ORD./SPESE STRA.),
+  bollette (`ctnParseBolletta`: totale, scadenza, SDD = pagata alla scadenza, periodo, PDR/POD/codice). Casa e voce
+  (`ctnIndovina`, in `ctnNext` cosi' una regola appena salvata vale per i file in coda): `config.regole[chiave]`, poi il
+  nome della casa vicino all'indirizzo di fornitura. Salvataggio `ctnSalvaSpesa`: doppione rifiutato; una pagata entro 3 €
+  e 90 giorni da una "da pagare" della stessa voce la completa (avviso + ricevuta con commissioni), il contrario e' rifiutato;
+  casa nuova -> contenitore. `ctnSpese` copia le `ripeti` nei mesi dopo (non dove c'e' una vera), `ctnMancanti` segnala le
+  bollette in ritardo (intervallo mediano + 20 giorni). `ctnSaldi` toglie le pagate da `imp.inizio`; `ctnCasaMese` usa le
+  registrate per ogni voce dal mese della sua prima, prima il foglio. **Mai nomi, indirizzi, codici di comune o di
+  fornitura delle case nel codice o nei test** (le prove sui PDF veri si fanno fuori dal repo).
   Collegata a Fatturazione: confronto fattura/totale del mese di competenza (`ctnConfronto`) e previsione a 6 mesi
   (`ctnPrevisione`: compenso del mese incassato il mese dopo, forecast solo con la spunta). Collection `contenitori`
-  (nei backup), un documento per cosa (`config`, `m_YYYY-MM`, `s_*`, `v_*`), campi nel commento in testa al blocco.
+  (nei backup), un documento per cosa (`config`, `m_YYYY-MM`, `s_*`, `u_*`, `v_*`, `h_*`), campi nel commento in testa al blocco.
   **Repository pubblico: nomi, spese e redditi mai nel codice ne' nei test**; niente importi in Oggi. Valori INPS
   (`CTN_DEF`, 2026) da aggiornare ogni anno: si cambiano anche dalla pagina, in "Dati fiscali".
 - **Torna indietro** (blocco "Torna indietro: cronologia delle schermate visitate", 2026-10-14): `navTrack` (all'inizio di
