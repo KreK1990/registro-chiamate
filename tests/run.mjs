@@ -2418,7 +2418,14 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
 
 await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che completa l\'avviso, doppioni', async () => {
   await show_(page, 'contenitori', 'ctnEdit=null; ctnMsg=""; ctnQueue=[]');
-  expect(/Spese delle case/.test(await ctnTxt(page)), 'manca il riquadro delle spese delle case');
+  // pagina a se': dal tasto nel titolo di Contenitori, e ritorno
+  await page.evaluate(() => { ctnPagina = ''; renderMain(); });
+  expect(!(await page.$('[data-ctn=newspesa]')), 'le spese delle case non devono stare nella pagina principale');
+  await page.click('[data-ctn=pagina][data-id=costi]');
+  await page.waitForFunction(() => /Costi delle case/.test(document.querySelector('.ctn-title').innerText) && document.querySelector('[data-ctn=newspesa]') && !document.querySelector('.ctn-hero'));
+  await page.click('[data-ctn=pagina][data-id=""]');
+  await page.waitForSelector('.ctn-title [data-ctn=pagina][data-id=costi]');
+  expect(/Costi delle case/.test(await ctnTxt(page)), 'manca il tasto dei costi delle case');
   await ctnDrop(page, 'luce.pdf', fakeLinesPdf(['BOLLETTA LUCE', 'Totale da pagare 45,60 EUR', 'Entro il 20/11/2026', 'Metodo pagamento: Addebito diretto SDD', 'Periodo di riferimento: dal 01/09/2026 al 31/10/2026',
     'Codice POD: IT001E12345678', 'Indirizzo di fornitura:', 'Via Finta 1, 00000 Mare', 'Consumo 120 kWh']));
   await page.waitForSelector('#ctnForm [name=casa]');
@@ -2483,6 +2490,9 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'spese-case-telefono.png'), fullPage: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   expect(w.s <= w.c + 1, `pagina più larga dello schermo: ${w.s} > ${w.c}`);
+  expect(await page.evaluate(() => ctnPagina) === 'costi', 'dopo aver salvato una spesa si resta nella pagina dei costi');
+  await page.click('[data-ctn=pagina][data-id=""]');
+  await page.waitForFunction(() => !ctnPagina && document.querySelector('.ctn-hero, .ctn-grid, #ctnRoot') && !document.querySelector('#ctnSpCasa'));
 });
 
 await ctx.close();
