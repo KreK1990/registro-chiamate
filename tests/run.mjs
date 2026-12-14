@@ -2114,6 +2114,21 @@ function fakeInvoicePdf({ num = 'X 1/26', data = '01/12/2026', mese = 'Novembre'
   const xr = p.length;
   return p + 'xref\n0 6\n0000000000 65535 f \n' + off.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size 6/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`;
 }
+// Estratto conto inventato (ING): due bollette della luce abbinate, una no; una retta pagata due volte; un rimborso INPS
+// per una sola delle due rette; un bonifico stornato. Il "+" degli accrediti e' quello di ctnColonne.
+const EC_RIGHE = ['ESTRATTO CONTO CONTO CORRENTE PROVA', 'N. di conto 0009999', 'Estratto conto Trimestrale al 31/12/2026', 'LISTA MOVIMENTI', 'DATA', 'DATA VALUTA USCITE ENTRATE DESCRIZIONE', 'OPERAZIONE',
+  '30/09/2026 +2.000,00 € SALDO INIZIALE',
+  '08/10/2026 08/10/2026 40,00 € ADDEBITO DIRETTO - ADDEBITO SDD CORE', 'IMP. 40 CREDITOR ID. IBAN LUCE PROVA S P A ID MANDATO X1 DEBITORE', 'MARIO PROVA RIF. FATTURA',
+  '09/11/2026 09/11/2026 42,00 € ADDEBITO DIRETTO - ADDEBITO SDD CORE', 'IMP. 42 CREDITOR ID. IBAN LUCE PROVA S P A ID MANDATO X1',
+  'ING BANK N.V. Milan Branch sede legale', 'numero di iscrizione al registro', 'DATA', 'DATA VALUTA USCITE ENTRATE DESCRIZIONE', 'OPERAZIONE',
+  '15/11/2026 15/11/2026 500,00 € BONIFICO IN USCITA - BONIFICO DA VOI', 'DISPOSTO N. 1 A FAVORE DI ASILO PROVA IBAN BENEFICIARIO X', 'NOTE: RETTA OTTOBRE 2026 - FIGLIO A',
+  '15/11/2026 15/11/2026 500,00 € BONIFICO IN USCITA - BONIFICO DA VOI', 'DISPOSTO N. 2 A FAVORE DI ASILO PROVA IBAN BENEFICIARIO X', 'NOTE: RETTA OTTOBRE 2026 - FIGLIO A',
+  '16/11/2026 16/11/2026 500,00 € BONIFICO IN USCITA - BONIFICO DA VOI', 'DISPOSTO N. 3 A FAVORE DI ASILO PROVA IBAN BENEFICIARIO X', 'NOTE: RETTA OTTOBRE 2026 - FIGLIO B',
+  '01/12/2026 01/12/2026 +327,27 € ACCREDITO BONIFICO - BONIFICO N. 9', 'ANAGRAFICA ORDINANTE INPS NOTE: OTTOBRE 2026 N 1',
+  '10/12/2026 10/12/2026 45,00 € ADDEBITO DIRETTO - ADDEBITO SDD CORE', 'IMP. 45 CREDITOR ID. IBAN LUCE PROVA SPA ID MANDATO X1',
+  '12/12/2026 12/12/2026 100,00 € BONIFICO IN USCITA - BONIFICO DA VOI', 'DISPOSTO N. 4 A FAVORE DI NEGOZIO PROVA IBAN BENEFICIARIO X',
+  '13/12/2026 13/12/2026 +100,00 € STORNO SCRITTURA',
+  '31/12/2026 +700,27 € SALDO FINALE', 'Riepilogo', '31/12/2026 31/12/2026 1,00 € RIGA DOPO IL SALDO'];
 const ctnDrop = (page, name, body) => page.evaluate(([name, body]) => {
   const dt = new DataTransfer(); dt.items.add(new File([body], name));
   document.querySelector('[data-ctn-drop]').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
@@ -2371,7 +2386,7 @@ function fakeLinesPdf(lines) {
 }
 
 await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, mancanti, saldi', async () => {
-  const r = await page.evaluate(() => {
+  const r = await page.evaluate((EC_RIGHE) => {
     const ric = ctnParseTributi(['Ricevuta di presa in carico F24', 'Importo in euro 213,00', 'Data di pagamento 13/12/2026', 'IMU/TRIB.LOCALI Z999 3918 |-|-|-|x|2| 0000 2026 213,00 0,00'], 'x.pdf');
     const due = ctnParseTributi(['Modello F24', 'Z999 3918 2026 100,00', 'Y888 3944 2026 50,00', 'SALDO FINALE EURO + 150,00'], 'IMU 16 DICEMBRE.pdf');
     const bon = ctnParseBonifico(['OGGETTO : Contabile Bonifico Istantaneo', 'VALUTA DI ADDEBITO 09/01/2026', 'DATI BENEFICIARIO', 'BENEFICIARIO CONDOMINIO PROVA', 'IBAN IT00X0000000000000000000001',
@@ -2430,6 +2445,17 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       cassa: (() => { const sp = []; for (let m = '2025-12'; m <= '2026-12'; m = ymAdd(m, 1)) sp.push({ id: 'p' + m, casa: 'MARE', voce: 'LUCE', importo: 40, data: m + '-08', pagata: m + '-08' });
         sp.push({ id: 'g', casa: 'MARE', voce: 'GAS', importo: 100, data: '2027-01-15', pagata: '' });
         return ctnCassa(base({ spese: sp }), '2026-12-14').slice(0, 3).map(m => m.r['casa-mare'].esce).join(' '); })(),
+      estratto: (() => {
+        const it = (str, x, w = 20) => ({ str, transform: [1, 0, 0, 1, x, 700], width: w });
+        const col = ctnColonne([it('USCITE', 199), it('ENTRATE', 268), it('10,00 €', 230, 24), it('2.000,00 €', 290, 33)]).map(i => i.str).join(' ');
+        const e = ctnParseEstratto(EC_RIGHE), sp = (id, voce, importo, pagata, o = {}) => ({ id, casa: 'MARE', voce, importo, data: pagata, pagata, ...o });
+        const st = base({ estratti: [e], rimborsi: { 'mare/asilo': { importo: 327.27, dal: '2026-09' } }, spese: [sp('l1', 'LUCE', 40, '2026-10-08'), sp('l2', 'LUCE', 42, '2026-11-09'), sp('g', 'GAS', 30, '2026-11-20'),
+          sp('ra', 'ASILO', 500, '2026-11-15', { dal: '2026-10-01', al: '2026-10-31', nota: 'RETTA OTTOBRE 2026 - FIGLIO A' }), sp('rb', 'ASILO', 500, '2026-11-16', { dal: '2026-10-01', al: '2026-10-31', nota: 'RETTA OTTOBRE 2026 - FIGLIO B' })] });
+        const b = ctnBanca(st);
+        return [col, [e.conto, e.dal, e.al, e.movimenti.length, e.quadra, ctnChi(e.movimenti[0].desc)].join(' '), [...b.sp2m.keys()].sort().join(' '), b.nonTrovate.map(x => x.voce).join(' '),
+          b.daReg.map(r => r.x.imp + ' ' + (r.come || {}).voce).join(' '), b.doppi.map(([x, y]) => x.d + ' ' + y.d + ' ' + x.imp).join(' '), b.rimborsi.map(r => [r.mese, r.atteso, r.arrivato].join(' ')).join(' '),
+          b.mov.filter(x => x.stornato).map(x => x.imp).join(' ')].join('|');
+      })(),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2439,7 +2465,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         return [...ctnDoppioni([av, f24, l1, l2, t1, t2]).keys()].sort().join(' ') + '|' + ctnDataDaNome('2021_12_07_ENI_GAS.pdf'); })(),
       indovina: [ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).casa, ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).voce, ctnIndovina(base(), { luogo: 'Indirizzo di fornitura: Via Finta 1, Mare', testo: 'x\nMare', voce: 'luce' }).voce, ctnIndovina(base(), { testo: 'niente', voce: 'GAS' }).casa].join('|'),
     };
-  });
+  }, EC_RIGHE);
   expect(r.ric === '1|IMU|213|2026-12-13|IMU 2026, saldo|comune:Z999', 'ricevuta F24 IMU: ' + r.ric);
   expect(r.due === '2|100|50|TARI|12-16||2', 'F24 con due comuni: ' + r.due);
   expect(r.bon === 'SPESE STRA. 1054.91 2026-01-09 iban:|SPESE ORD. 810 2026-09-25 ben:c', 'bonifici: ' + r.bon);
@@ -2460,6 +2486,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.prom === 'ASILO 2026-08 2/2 2026-09-20, LUCE 2026-10 1/1 2026-11-08, ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva|ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva', 'da caricare: ' + r.prom);
   expect(r.anom === 'GAS 90 60 50', 'bollette fuori misura: ' + r.anom);
   expect(r.cassa === '0 140 40', 'spese attese nella previsione: ' + r.cassa);
+  expect(r.estratto === 'USCITE ENTRATE 10,00 € +2.000,00 €|9999 2026-09-30 2026-12-31 9 true LUCE PROVA S P A|l1 l2 ra rb|GAS|-45 LUCE|2026-11-15 2026-11-15 -500|2026-10 654.54 327.27|-100', 'estratto conto: ' + r.estratto);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
@@ -2579,6 +2606,21 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForFunction(() => document.querySelector('.ctn-title-t')?.textContent === 'Portafoglio' && /Saldo dei contenitori nei prossimi 12 mesi/.test(document.getElementById('ctnRoot').innerText));
   if (shotsDir) await page.locator('#ctnRoot .card', { hasText: 'Saldo dei contenitori' }).screenshot({ path: path.join(shotsDir, 'portafoglio-cassa.png') });
   await page.evaluate(async () => { for (const n of [5, 4, 3, 2]) await ctnDel('h_pr' + n); await ctnSaveCfg({ saltati: [] }); ctnPagina = 'costi'; renderMain(); });
+  // estratto conto trascinato: salvato, riquadro "Dalla banca" con la bolletta non registrata, "registra" e "non e' di casa"
+  await page.evaluate(async () => { for (const [id, importo, d] of [['h_b1', 40, '2026-10-08'], ['h_b2', 42, '2026-11-09']]) await ctnWrite(id, { tipo: 'spesa', casa: 'LAGO', voce: 'LUCE', importo, data: d, pagata: d }); });
+  await ctnDrop(page, 'estratto.pdf', fakeLinesPdf(EC_RIGHE.map(l => l.replace(/€/g, 'EUR'))));   // il PDF finto non sa scrivere €
+  await page.waitForFunction(() => /Letti un estratto conto .*: 9 movimenti, tornano tutti con i saldi/.test(document.getElementById('ctnRoot').innerText) && ctnState().estratti.length === 1);
+  const banca = await page.evaluate(() => [...document.querySelectorAll('.ctn-sp-card')].find(c => /Dalla banca/.test(c.innerText)).innerText);
+  expect(/Addebiti di casa non registrati \(1\)[\s\S]*10\/12\/2026 · 45,00\s€ · LUCE PROVA SPA[\s\S]*di solito LUCE di Lago/.test(banca) && /Pagati due volte\? \(1\)/.test(banca), 'riquadro Dalla banca: ' + banca.slice(0, 600).replace(/\n/g, ' / '));
+  if (shotsDir) await page.locator('.ctn-sp-card', { hasText: 'Dalla banca' }).screenshot({ path: path.join(shotsDir, 'portafoglio-banca.png') });
+  await page.click('[data-ctn=ecreg]');
+  await page.waitForSelector('#ctnForm [name=importo]');
+  const reg = await page.evaluate(() => ['casa', 'voce', 'importo'].map(n => document.querySelector(`#ctnForm [name=${n}]`).value).join('|'));
+  expect(reg === 'LAGO|LUCE|45,00', 'modulo dalla banca: ' + reg);
+  await page.click('[data-ctn=cancel]');
+  await page.click('[data-ctn=ecign]');
+  await page.waitForFunction(() => ctnState().ecIgnora.length === 1 && !/Addebiti di casa non registrati/.test(document.getElementById('ctnRoot').innerText));
+  await page.evaluate(async () => { for (const id of ['h_b1', 'h_b2', 'ec_9999_2026-12-31']) await ctnDel(id); await ctnSaveCfg({ ecIgnora: [] }); });
   // un avviso gia' pagato non si riaggiunge
   await page.click('[data-ctn=newspesa]');
   await page.fill('#ctnForm [name=casa]', 'LAGO'); await page.fill('#ctnForm [name=voce]', 'TARI'); await page.fill('#ctnForm [name=importo]', '100'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.uncheck('#ctnForm [name=pagata]');
