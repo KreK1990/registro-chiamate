@@ -6664,6 +6664,21 @@ function ctnSpese(st, oggi = todayISO()){
   });
   return out;
 }
+// Mesi di competenza di una spesa (richiesta dell'utente 2026-12-14): con il periodo (dal-al) l'importo si divide sui mesi
+// del periodo in proporzione ai giorni, l'ultimo mese prende il resto dei centesimi; senza periodo, o per le spese che si
+// ripetono, tutto nel mese del pagamento. [[mese, importo], ...]
+function ctnQuote(s){
+  if(!s.dal || !s.al || s.al < s.dal || s.ripeti || s.copia) return [[(s.pagata || s.data).slice(0,7), s.importo]];
+  const giorni = new Map(), fine = new Date(s.al+'T12:00:00Z');
+  for(let d = new Date(s.dal+'T12:00:00Z'), n = 0; d <= fine && n < 800; d.setUTCDate(d.getUTCDate() + 1), n++){ const ym = d.toISOString().slice(0,7); giorni.set(ym, (giorni.get(ym) || 0) + 1); }
+  const l = [...giorni], tot = l.reduce((a, x)=>a + x[1], 0);
+  let resto = s.importo;
+  return l.map(([ym, g], i)=>{ const v = i===l.length - 1 ? round2(resto) : round2(s.importo * g / tot); resto -= v; return [ym, v]; });
+}
+// Le spese divise per mese di competenza: un pezzo per mese, con `intero` (l'importo della spesa) e `mesiN`.
+function ctnPezzi(st, oggi = todayISO()){
+  return ctnSpese(st, oggi).flatMap(s=>{ const q = ctnQuote(s); return q.map(([mese, importo])=>({ ...s, mese, importo, intero: s.importo, mesiN: q.length })); });
+}
 // Due spese che sembrano la stessa: stessa casa e voce, importo entro 3 euro (commissioni, arrotondamenti), date entro 8
 // mesi (un avviso pagato in ritardo). Non lo sono due bollette con periodi diversi ne' due della stessa fornitura a mesi diversi.
 function ctnForseStessa(a, b){
@@ -6914,17 +6929,26 @@ function ctnParseBolletta(lines, nome){
   const importo = primo(['totale (?:complessivo )?da pagare[^\\d\\n]{0,25}'+CTN_EURO, 'importo da pagare[^\\d\\n]{0,20}'+CTN_EURO, 'totale bolletta[^\\d\\n]{0,20}'+CTN_EURO, 'totale avviso[^\\d\\n]{0,20}'+CTN_EURO,
     'totale fattura[^\\d\\n]{0,20}'+CTN_EURO, 'quanto devo pagare\\?[\\s\\S]{0,120}?'+CTN_EURO+'\\s*€', 'dovrai pagare[\\s\\S]{0,150}?'+CTN_EURO+'\\s*€']);
   let scadenza = '';
-  for(const m of t.matchAll(/(?:entro il|scadenza(?: del pagamento| pagamento| fattura)?|da pagare entro(?: il)?)[:\s]*([^\n]{0,30})/gi)){
+  for(const m of t.matchAll(/(?:entro il|quando scade\??|scadenza(?: del pagamento| pagamento| fattura)?|da pagare entro(?: il)?)[:\s]*([^\n]{0,30})/gi)){
     if(/offert|contratt/i.test(m[0])) continue;
     scadenza = ctnData(m[1]); if(scadenza) break;
   }
-  const pagataIl = ctnData((/pagata il\s+(\S+)/i.exec(t) || [])[1]), sdd = /addebito diretto|domiciliazion|domiciliat|\bSDD\b|salvo buon fine/i.test(t);
-  const per = /\bdal\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})\s+al\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/i.exec(t) || new RegExp(`\\bda\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})\\s+a\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})`, 'i').exec(piatto);
+  const pagataIl = ctnData((/pagata il\s+(\S+)/i.exec(t) || [])[1]), sdd = /addebito diretto|addebito automatico|domiciliazion|domiciliat|\bSDD\b|salvo buon fine/i.test(t);
+  const MM = 'gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic', mm = x=>String(MM.split('|').indexOf(x.slice(0,3).toLowerCase()) + 1).padStart(2,'0');
+  const perM = new RegExp(`\\bperiodo[:\\s]+(${MM})[a-z]*\\.?\\s+(\\d{4})(?:\\s*[-–]\\s*(${MM})[a-z]*\\.?\\s+(\\d{4}))?`, 'i').exec(piatto);
+  // il periodo della bolletta: "da 25 novembre 2020 a 22 gennaio 2021", "Periodo DIC. 2025 - GEN. 2026", poi "dal ... al ..."
+  // (non quello in cui comunicare l'autolettura), infine "periodo 01/12/2025 - 31/01/2026"
+  const dalAl = lines.filter(l=>!/autolettur|comunic/i.test(l)).join('\n');
+  const per = new RegExp(`\\bda\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})\\s+a\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})`, 'i').exec(piatto)
+    || (perM && [perM[0], `01/${mm(perM[1])}/${perM[2]}`, (()=>{ const y = perM[4] || perM[2], m = mm(perM[3] || perM[1]); return `${new Date(+y, +m, 0).getDate()}/${m}/${y}`; })()])
+    || /\bdal\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})\s+al\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/i.exec(dalAl)
+    || /\bperiodo[:\s]+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})\s*[-–]\s*(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/i.exec(piatto);
   const emessa = ctnData((/data (?:fattura|emissione|documento|di emissione)[:\s]+([0-9.\/-]{8,10})/i.exec(t) || [])[1]);
   const pdr = /\bPDR\)?[:\s]*(\d{14})\b/.exec(t), pod = /\b(IT\d{3}E\d{8})\b/.exec(t), cf = /codice fornitura[:\s]+([A-Z0-9-]{5,})/i.exec(t), cc = /(?:codice|numero) cliente[:\s]+(\d[\d ]{4,}\d|[A-Z0-9-]{5,})/i.exec(t);
   const chiave = pdr ? 'pdr:'+pdr[1] : pod ? 'pod:'+pod[1] : cf ? 'fornitura:'+cf[1] : cc ? 'cliente:'+cc[1].replace(/\s/g, '') : '';
   const i = lines.findIndex(l=>/indirizzo (?:di )?fornitura|luogo di fornitura|somministrazione in|ubicazione immobile|indirizzo dell'immobile/i.test(l));
-  const forn = /([A-Z][\w&'.-]*(?: [\w&'.-]+){0,4}\s(?:S\.p\.A\.|SpA|S\.r\.l\.|Srl))\b/.exec(t);
+  // il fornitore: meglio un nome a inizio riga (il pie' di pagina "Prova Energia S.p.A. - ..."), il piu' completo, che uno spezzato a capo
+  const forni = [...t.matchAll(/([A-Z][\w&'.-]*(?: [\w&'.-]+){0,4}\s(?:S\.p\.A\.|SpA\b|S\.r\.l\.|Srl\b))/g)], forn = forni.filter(m=>!m.index || t[m.index - 1]==='\n').sort((x, z)=>z[1].length - x[1].length)[0] || forni[0];
   const pagata = pagataIl || (sdd && scadenza ? scadenza : ''), avvisi = [];
   if(importo==null) avvisi.push('Totale da pagare non trovato: scrivilo a mano.');
   if(!pagata && !scadenza) avvisi.push('Scadenza non trovata: controlla la data.');
@@ -7227,7 +7251,7 @@ function ctnVersHtml(st){
 // mensile divise per 12; la tabella del mutuo e' il doppio della quota pagata, quindi conta la proporzione), altrimenti la media.
 function ctnCasaMese(st, ym){
   const y = ym.slice(0,4), k = +ym.slice(5) - 1, vero = (st.casa.lettoIl || '').slice(0,7) > ym && st.casa.anni.includes(y);
-  const spese = ctnSpese(st), dal = {}, kk = (c, v)=>normName(c)+'/'+normName(v);
+  const spese = ctnPezzi(st), dal = {}, kk = (c, v)=>normName(c)+'/'+normName(v);
   spese.forEach(s=>{ const x = kk(s.casa, s.voce); if(!dal[x] || s.mese < dal[x]) dal[x] = s.mese; });
   let tot = spese.filter(s=>s.mese===ym).reduce((a,s)=>a + s.importo, 0);
   ctnVoci(st).forEach(v=>{
@@ -7261,7 +7285,9 @@ function ctnAccantonato(st, mesi){
 // e l'elenco con i PDF. Filtri per casa e per voce (`ctnSpeseFiltro`, richiesta dell'utente 2026-12-13) su tutto il riquadro.
 function ctnSpeseHtml(st, q){
   const fc = ctnSpeseFiltro, ok = s=>(!fc.casa || normName(s.casa)===fc.casa) && (!fc.voce || normName(s.voce)===fc.voce);
-  const tutteTutte = ctnSpese(st), tutte = tutteTutte.filter(ok), oggi = todayISO(), cur = oggi.slice(0,4);
+  const tutteTutte = ctnPezzi(st), tutte = tutteTutte.filter(ok), oggi = todayISO(), cur = oggi.slice(0,4);
+  // una riga per spesa, con quanto ne cade nell'anno (`nelAnno`) se e' divisa su piu' mesi
+  const unici = l=>{ const m = new Map(); l.forEach(s=>{ const x = m.get(s.id); m.set(s.id, x ? { ...x, nelAnno: round2(x.nelAnno + s.importo) } : { ...s, nelAnno: s.importo }); }); return [...m.values()]; };
   const anni = [...new Set([cur, ...tutteTutte.map(s=>s.mese.slice(0,4))])].sort().reverse(), y = anni.includes(ctnSpeseAnno) ? ctnSpeseAnno : cur, prec = String(+y - 1);
   const head = `<div class="ctn-head"><h3>Spese delle case${anni.length > 1 ? ` nel <select id="ctnSpeseAnno" style="width:auto;padding:2px 6px;" aria-label="Anno delle spese">${anni.map(a=>`<option ${a===y ? 'selected' : ''}>${a}</option>`).join('')}</select>` : ''}</h3></div>`;
   if(!st.spese.length) return `<div class="card">${head}<div class="fc-note">Trascina qui sopra i PDF delle bollette (luce, gas, telefono, internet), gli F24 di IMU e TARI o le ricevute pagoPA: leggo importo, date e periodo, tu confermi casa e voce, e il PDF resta salvato con la spesa. Per le spese fisse senza PDF, come il mutuo, usa "+ Spesa" e spunta "uguale ogni mese".</div></div>`;
@@ -7295,26 +7321,26 @@ function ctnSpeseHtml(st, q){
       return { v, k: normName(g)+'/'+k, a, p, tot: a.length ? somma(a) : null, pv, daFoglio: !p.length && pv!=null, foglio, ult };
     }).sort((x, z)=>(z.tot || 0) - (x.tot || 0));
     // dettaglio di una voce (clic sul nome): le spese di ogni anno con i loro file, o i numeri del foglio Excel
-    const anno_ = (l, a, r)=>l.length ? `<div class="ctn-spdett-h">${a}: ${l.length===1 ? 'una spesa' : l.length+' spese'}, ${fmtEuro(somma(l))}</div>${l.slice().sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data)).map(riga).join('')}`
+    const anno_ = (l, a, r)=>l.length ? `<div class="ctn-spdett-h">${a}: ${unici(l).length===1 ? 'una spesa' : unici(l).length+' spese'}, ${fmtEuro(somma(l))}</div>${unici(l).sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data)).map(s=>riga(s, a)).join('')}`
       : r.daFoglio && a===prec ? `<div class="ctn-spdett-h">${a}: ${fmtEuro(r.pv)} dal foglio Excel SPESE CASE</div><div class="fc-note">Il foglio ha solo il totale dell'anno, non le singole spese: per controllarlo serve il foglio stesso.</div>`
       : `<div class="ctn-spdett-h">${a}: nessuna spesa registrata</div>`;
     return `<div class="ctn-prev fatt-th"><span><strong>${esc(ctnNomeCasa(st, g))}</strong></span><span>${y}</span><span>${prec}</span><span>Ultima</span></div>
-      ${righe.map(r=>`<div class="ctn-prev"><span>${ctnBtn('spvoce', `${ctnSpVoci.has(r.k) ? '▾' : '▸'} ${esc(r.v)}${r.a.length ? ` <small>(${r.a.length})</small>` : ''}`, r.k, 'net-focus-btn ctn-spvoce')}</span><span>${r.tot==null ? '—' : fmtEuro(r.tot)}</span><span>${r.pv==null ? '—' : fmtEuro(r.pv)+(r.daFoglio ? '*' : '')}</span><span>${r.ult ? `${fmtDate(r.ult.pagata || r.ult.data)}<br>${fmtEuro(r.ult.importo)}` : '—'}</span></div>
+      ${righe.map(r=>`<div class="ctn-prev"><span>${ctnBtn('spvoce', `${ctnSpVoci.has(r.k) ? '▾' : '▸'} ${esc(r.v)}${r.a.length ? ` <small>(${r.a.length})</small>` : ''}`, r.k, 'net-focus-btn ctn-spvoce')}</span><span>${r.tot==null ? '—' : fmtEuro(r.tot)}</span><span>${r.pv==null ? '—' : fmtEuro(r.pv)+(r.daFoglio ? '*' : '')}</span><span>${r.ult ? `${fmtDate(r.ult.pagata || r.ult.data)}<br>${fmtEuro(r.ult.intero ?? r.ult.importo)}` : '—'}</span></div>
         ${ctnSpVoci.has(r.k) ? `<div class="ctn-spdett">${anno_(r.a, y, r)}${anno_(r.p, prec, r)}</div>` : ''}`).join('')}`;
   };
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
     return `<div class="ctn-prev" style="${col}"><span>${monthLabel(ym)}</span>${gruppi.map(g=>`<span>${di(l, g).length ? fmtEuro(somma(di(l, g))) : '—'}</span>`).join('')}<strong>${l.length ? fmtEuro(somma(l)) : '—'}</strong></div>`; }).join('');
-  const riga = s=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${fmtDate(s.dal)}–${fmtDate(s.al)}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}</span>
-    <span>${fmtEuro(s.importo)} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
+  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${fmtDate(s.dal)}–${fmtDate(s.al)}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}</span>
+    <span>${fmtEuro(s.intero ?? s.importo)}${s.mesiN > 1 ? `<small style="display:block;color:var(--muted);">su ${s.mesiN} mesi${s.nelAnno!=null && Math.abs(s.nelAnno - s.intero) > 0.005 ? `, ${fmtEuro(s.nelAnno)} nel ${ya}` : ''}</small>` : ''} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
   // una scheda per parte: riepilogo e avvisi, una per casa (voci da aprire), mese per mese, elenco
   const perCasa = gruppi.map(voci).filter(Boolean);
   return `<div class="card ctn-sp-card">${head}${filtri}${tiles}${avvisoDoppi}${manca}${daPagare}</div>
     ${perCasa.map(h=>`<div class="card ctn-sp-card">${h}</div>`).join('') || '<div class="card ctn-sp-card"><div class="empty" style="padding:4px 0;">Nessuna spesa con questi filtri.</div></div>'}
-    <div class="fc-note" style="margin:-6px 0 14px;">Clicca una voce per vedere le spese che la compongono, con i loro PDF. Ogni spesa conta nel mese in cui è pagata. ${st.casa.voci.length ? `* dal foglio Excel. ` : ''}Le spese pagate da quando usi i contenitori escono dal contenitore della casa.</div>
+    <div class="fc-note" style="margin:-6px 0 14px;">Clicca una voce per vedere le spese che la compongono, con i loro PDF. Le bollette con un periodo contano nei mesi del periodo, divise in proporzione ai giorni; le altre spese nel mese in cui sono pagate. ${st.casa.voci.length ? `* dal foglio Excel. ` : ''}Le spese pagate da quando usi i contenitori escono dal contenitore della casa.</div>
     <div class="card ctn-sp-card"><details data-ctn-det="spmesi" ${ctnOpen.has('spmesi') ? 'open' : ''}><summary>Mese per mese</summary>
       <div class="ctn-prev fatt-th" style="${col}"><span>Mese</span>${gruppi.map(g=>`<span>${esc(soloNome(g))}</span>`).join('')}<span>Totale</span></div>${perMese}</details></div>
-    <div class="card ctn-sp-card"><details data-ctn-det="spelenco" ${ctnOpen.has('spelenco') ? 'open' : ''}><summary>Tutte le spese del ${y}${fc.casa || fc.voce ? ' con i filtri' : ''} (${anno.length})</summary>${anno.map(riga).join('') || '<div class="empty" style="padding:4px 0;">Nessuna spesa.</div>'}</details></div>`;
+    <div class="card ctn-sp-card"><details data-ctn-det="spelenco" ${ctnOpen.has('spelenco') ? 'open' : ''}><summary>Tutte le spese del ${y}${fc.casa || fc.voce ? ' con i filtri' : ''} (${unici(anno).length})</summary>${unici(anno).map(s=>riga(s)).join('') || '<div class="empty" style="padding:4px 0;">Nessuna spesa.</div>'}</details></div>`;
 }
 function ctnStoriciHtml(st, righe){
   if(!righe.length) return '';

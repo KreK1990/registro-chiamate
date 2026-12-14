@@ -342,7 +342,7 @@ Campi principali:
   in Gestione Separata (40%+40% di acconti solo se non si cambia gestione). Le scadenze senza importo prendono la stima
   (`ctnImporto`). `imp.inizio`: i mesi prima contano per tasse e contributi ma non per i contenitori ("mesi passati").
   Trascinando un .json si aggiungono i dati mancanti senza sovrascrivere (`ctnImport`).
-  **Spese delle case** (2026-12-13, pagina a sé "Costi delle case" (`ctnCostiView`, `ctnPagina`, tasto nel titolo di Contenitori con il numero di avvisi; una spesa in modifica porta lì, ogni altra scheda alla pagina principale), riepilogo `ctnSpeseHtml` diviso in schede con filtri per casa e categoria, voci da aprire con le loro spese e i PDF, possibili doppioni segnalati; scelte dell'utente: PDF tenuto, le spese
+  **Spese delle case** (2026-12-13, pagina a sé "Costi delle case" (`ctnCostiView`, `ctnPagina`, tasto nel titolo di Contenitori con il numero di avvisi; una spesa in modifica porta lì, ogni altra scheda alla pagina principale), riepilogo `ctnSpeseHtml` diviso in schede con filtri per casa e categoria, voci da aprire con le loro spese e i PDF, possibili doppioni segnalati; competenza: le spese con periodo dal-al contano nei mesi del periodo divise per giorni (`ctnQuote`, `ctnPezzi`: riepilogo e `ctnCasaMese`), il saldo del contenitore resta sul giorno del pagamento; scelte dell'utente: PDF tenuto, le spese
   scalano il contenitore della casa, il foglio Excel resta come storico): doc `h_*` tipo 'spesa' {casa (gruppo del foglio),
   voce, importo, data, pagata (data o ''), dal, al, fornitore, nota, ripeti, fino, chiave, pdf [{path, nome}]}; PDF in
   Storage `users/<uid>/contenitori/<id>-<t>.pdf`. Lettura in `ctnReadPdf`, prima di F24 fiscali e fattura: F24 con tributi

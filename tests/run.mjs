@@ -2395,6 +2395,13 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       manca: ctnMancanti(luce, '2026-12-13').map(m => [m.voce, m.ogni].join(' ')).join('|') + '/' + ctnMancanti(luce, '2026-09-20').length,
       saldo: ctnSaldi(saldi)['casa-mare'],
       casaMese: ['2026-10', '2026-11', '2026-12'].map(m => ctnCasaMese(casaMese, m)).join('|'),
+      // bolletta di due mesi: divisa in proporzione ai giorni; letta dal periodo "DIC. 2025 - GEN. 2026", non dall'autolettura
+      quote: [ctnQuote({ importo: 350.5, dal: '2025-12-01', al: '2026-01-31', data: '2026-03-16', pagata: '2026-03-16' }), ctnQuote({ importo: 45.6, dal: '2026-09-01', al: '2026-10-31', data: '2026-11-20' }), ctnQuote({ importo: 9, data: '2026-11-20', pagata: '' })]
+        .map(q => q.map(x => x.join(':')).join(' ')).join('|'),
+      competenza: ['2025-12', '2026-01', '2026-03'].map(m => ctnCasaMese(base({ casa: { anni: [], totali: {}, voci: [], modifiche: {} }, spese: [{ id: 'e', casa: 'MARE', voce: 'GAS', importo: 350.5, data: '2026-03-16', pagata: '2026-03-16', dal: '2025-12-01', al: '2026-01-31' }] }), m)).join('|'),
+      enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
+          'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
+          'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
       doppi: (() => { const av = { id: 'av', casa: 'MARE', voce: 'TARI', importo: 95.6, data: '2024-12-05', pagata: '2026-12-13', chiave: '' }, f24 = { id: 'f', casa: 'MARE', voce: 'TARI', importo: 96, data: '2025-04-17', pagata: '2025-04-17', chiave: 'comune:Z999' };
         const l1 = { id: 'l1', casa: 'MARE', voce: 'LUCE', importo: 60, data: '2026-10-01', pagata: '2026-10-01', dal: '2026-09-01', al: '2026-09-30', chiave: 'pod:X' }, l2 = { ...l1, id: 'l2', importo: 61, data: '2026-11-01', pagata: '2026-11-01', dal: '2026-10-01', al: '2026-10-31' };
         const t1 = { id: 't1', casa: 'MARE', voce: 'TELEFONO', importo: 29.9, data: '2026-10-05', pagata: '2026-10-05', chiave: 'cliente:1' }, t2 = { ...t1, id: 't2', data: '2026-11-05', pagata: '2026-11-05' };
@@ -2412,6 +2419,9 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.manca === 'LUCE 2/0', 'bollette mancanti: ' + r.manca);
   expect(r.saldo === -100, 'saldo della casa: solo le spese pagate da quando si usano i contenitori: ' + r.saldo);
   expect(r.casaMese === '100|45.6|0', 'casa mese per mese, dalla prima spesa registrata: ' + r.casaMese);
+  expect(r.quote === '2025-12:175.25 2026-01:175.25|2026-09:22.43 2026-10:23.17|2026-11:9', 'importo diviso sui mesi del periodo: ' + r.quote);
+  expect(r.competenza === '175.25|175.25|0', 'la bolletta conta nei mesi di competenza, non in quello del pagamento: ' + r.competenza);
+  expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
 });
