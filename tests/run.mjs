@@ -2348,13 +2348,11 @@ await test('contenitori: foglio delle spese, trasferimento dal PC, previsione, t
   await page.evaluate(() => { document.querySelector('[data-ctn-det=storici]').open = true; document.querySelector('[data-ctn-det=usc]').open = true; });
   await page.click('[data-ctn=ask][data-id^="delusc:"]'); await page.click('[data-ctn=delusc]');
   await page.waitForFunction(() => ctnState().uscite.length === 0);
-  // correzione a mano di una voce e ritorno al foglio
-  await page.evaluate(() => { document.querySelector('[data-ctn-det=casa]').open = true; });
-  await page.fill('[data-ctn-voce="MARE/LUCE"]', '130'); await page.press('[data-ctn-voce="MARE/LUCE"]', 'Tab');
-  await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 130);
-  await page.evaluate(() => { document.activeElement.blur(); });
-  await page.waitForSelector('[data-ctn=resetv]'); await page.click('[data-ctn=resetv]');
-  await page.waitForFunction(() => ctnVoci(ctnState())[0].mensile === 100);
+  // il foglio Excel non si usa piu': niente riquadro della quota; con le spese registrate la quota viene da quelle
+  expect(!(await page.$('[data-ctn-det=casa]')), 'il riquadro della quota dal foglio non deve esserci');
+  const qs = await page.evaluate(() => { const st = { ...ctnState(), spese: [{ id: 'q1', casa: 'MARE', voce: 'LUCE', importo: 60, data: '2026-09-10', pagata: '2026-09-10' }, { id: 'q2', casa: 'MARE', voce: 'LUCE', importo: 90, data: '2026-11-10', pagata: '2026-11-10' }, { id: 'q3', casa: 'MARE', voce: 'TARI', importo: 240, data: '2026-06-10', pagata: '2026-06-10' }, { id: 'q4', casa: 'MARE', voce: 'TARI', importo: 120, data: '2024-06-10', pagata: '2024-06-10' }] };
+    return Object.entries(ctnQuotaCase(st, '2026-12-14')).map(([k, v]) => k + ' ' + v).join(', '); });
+  expect(qs === 'mare 70, monte 100', 'quota delle case dalle spese: ' + qs);
   // previsione: auto + fisso + ordini confermati; con il forecast non può essere di meno
   const pr = await page.evaluate(() => { const st = ctnState(); ctnConFc = false; const a = ctnPrevisione(st); ctnConFc = true; const b = ctnPrevisione(st); ctnConFc = false; return { a, b, netto: round2((2 + fattCfg().auto + fattCfg().fisso) * 0.915), noleggio: round2(fattCfg().auto * 1.22) }; });
   expect(pr.a.length === 6 && pr.a.every((m, i) => m.netto >= pr.netto - 0.01 && pr.b[i].netto >= m.netto - 0.01 && m.noleggio === pr.noleggio && Math.abs(m.netto - m.noleggio - m.acc - m.resta) < 0.011), 'previsione: ' + JSON.stringify(pr.a.map(m => [m.mese, m.netto, m.acc, m.resta])));

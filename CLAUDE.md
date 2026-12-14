@@ -322,8 +322,10 @@ Campi principali:
   (`settings.contenitori.attivo`). Dal PDF della fattura (lordo, Enasarco, netto: `ctnParseFattura`) a quanto mettere
   da parte in ogni contenitore e quanto resta "pulito". Regime forfettario: INPS fissi + eccedenza sul minimale e
   imposta sostitutiva sul progressivo dell'anno (`ctnPerMese`); la quota e' il maggiore tra maturato del mese e quanto
-  serve per le scadenze (`ctnFabbisogno`). Enasarco gia' trattenuto dalla ditta. Case dal foglio Excel (`ctnReadSheet`:
-  anni in riga 2, gruppo = riga con SOMMA in colonna B), divise per 12. "Chiudi il mese" fotografa le quote (`quote`):
+  serve per le scadenze (`ctnFabbisogno`). Enasarco gia' trattenuto dalla ditta. Quota delle case (`ctnQuotaCase`, dal 2026-12-14:
+  il foglio non si usa piu', niente riquadro): per voce le spese pagate negli ultimi 12 mesi interi / mesi da quando e'
+  registrata (max 12); il foglio Excel (`ctnReadSheet`: anni in riga 2, gruppo = riga con SOMMA in colonna B, diviso
+  per 12) solo per una casa senza spese registrate e come storico. "Chiudi il mese" fotografa le quote (`quote`):
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
   **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
   Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.

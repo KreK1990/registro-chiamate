@@ -6717,6 +6717,21 @@ function ctnQuote(s){
 function ctnPezzi(st, oggi = todayISO()){
   return ctnSpese(st, oggi).flatMap(s=>{ const q = ctnQuote(s); return q.map(([mese, importo])=>({ ...s, mese, importo, intero: s.importo, mesiN: q.length })); });
 }
+// Quanto mettere via ogni mese per ogni casa (richiesta dell'utente 2026-12-14: il foglio Excel non si usa piu'): per ogni
+// voce le spese pagate negli ultimi 12 mesi interi, divise per i mesi da quando la voce e' registrata (al massimo 12).
+// Una casa senza spese registrate tiene la quota del vecchio foglio. { 'casa normalizzata': euro al mese }
+function ctnQuotaCase(st, oggi = todayISO()){
+  const fine = ymAdd(oggi.slice(0,7), -1), ini = ymAdd(fine, -11), voci = new Map(), out = {};
+  ctnSpese(st, oggi).filter(s=>s.mese <= fine).forEach(s=>{
+    const k = normName(s.casa)+'/'+normName(s.voce), v = voci.get(k) || { casa: normName(s.casa), primo: s.mese, tot: 0 };
+    if(s.mese < v.primo) v.primo = s.mese;
+    if(s.mese >= ini) v.tot += s.importo;
+    voci.set(k, v);
+  });
+  voci.forEach(v=>{ const n = Math.min(12, (+fine.slice(0,4) - +v.primo.slice(0,4)) * 12 + +fine.slice(5) - +v.primo.slice(5) + 1); out[v.casa] = (out[v.casa] || 0) + v.tot / n; });
+  const foglio = {}; ctnVoci(st).forEach(v=>{ const g = normName(v.gruppo); foglio[g] = (foglio[g] || 0) + v.mensile; });
+  return Object.fromEntries(Object.entries({ ...foglio, ...out }).map(([k, v])=>[k, round2(v)]));
+}
 // Due spese che sembrano la stessa: stessa casa e voce, importo entro 3 euro (commissioni, arrotondamenti), date entro 8
 // mesi (un avviso pagato in ritardo). Non lo sono due bollette con periodi diversi ne' due della stessa fornitura a mesi diversi.
 // Rimborso di una spesa (richiesta dell'utente 2026-12-14: il rimborso dell'asilo per ogni retta): quello scritto sulla spesa,
@@ -6959,8 +6974,8 @@ function ctnNoleggio(fatt, i){ return round2(new Set(fatt.filter(f=>f.enasarco >
 // Il quadro completo; `extra` = fatture previste (non registrate), per la previsione dei mesi prossimi.
 function ctnCalc(st, extra = []){
   const ff = [...st.mesi.flatMap(m=>(m.fatture || []).map(f=>({ ...f, mese: m.mese }))), ...extra];
-  const mat = ctnPerMese(ff, st.imp), saldi = ctnSaldi(st), run = { ...saldi }, gruppi = {}, arr = {};
-  ctnVoci(st).forEach(v=>gruppi[v.gruppo] = (gruppi[v.gruppo] || 0) + v.mensile);
+  const mat = ctnPerMese(ff, st.imp), saldi = ctnSaldi(st), run = { ...saldi }, arr = {};
+  const quoteCase = ctnQuotaCase(st);
   const mesi = [...mat.keys()].sort().map(mese=>{
     const fatt = ff.filter(f=>f.mese===mese), doc = st.mesi.find(m=>m.mese===mese) || {}, storico = mese < st.imp.inizio, chiuso = storico || !!doc.confermato, tot = k=>round2(fatt.reduce((s,f)=>s+(f[k] || 0), 0));
     const righe = st.contenitori.map(c=>{
@@ -6968,7 +6983,7 @@ function ctnCalc(st, extra = []){
       if(CTN_FISC.includes(c.tipo)){
         const base = mat.get(mese)[c.tipo] + (c.tipo==='tasse' ? tot('bollo') : 0), f = ctnFabbisogno(st, c.id, mese, run[c.id]);
         calc = Math.max(base, f.serve); motivo = f.serve > base ? 'per arrivare pronto al '+fmtDate(f.quale.data) : 'maturato sulle fatture del mese';
-      } else if(c.tipo==='casa'){ calc = gruppi[c.gruppo] || 0; motivo = 'media mensile delle spese di casa'; }
+      } else if(c.tipo==='casa'){ calc = quoteCase[normName(c.gruppo)] || 0; motivo = 'media al mese delle spese di casa degli ultimi 12 mesi'; }
       else {   // quota fissa: quello che manca dai mesi prima si recupera entro dicembre
         const rec = round2((arr[c.id] || 0) / (13 - +mese.slice(5)));
         calc = (Number(c.importo) || 0) + rec; motivo = rec > 0 ? `fisso ogni mese, più ${fmtEuro(rec)} di recupero` : 'fisso ogni mese';
@@ -7434,7 +7449,7 @@ function ctnView(){
   const top = ctnEdit && ['fatt', 'f24', 'cont', 'mov'].includes(ctnEdit.kind), usc = ctnEdit && ctnEdit.kind==='usc', form = ctnFormHtml(st);
   const banca = ctnBanca(st), avvisi = st.spese.filter(s=>!s.pagata).length + ctnAltreMancanti(st).length + ctnDoppioni(st.spese).size + ctnAnomale(st).length + (banca ? banca.daReg.length + banca.doppi.length + banca.rimborsi.length : 0);
   return `<div id="ctnRoot"><h2 class="ctn-title"><span class="ctn-title-t">Portafoglio</span>${ctnBtn('pagina', `Costi delle case${avvisi ? ` <span class="ctn-badge">${avvisi}</span>` : ''}`, 'costi', 'btn small ctn-pag-btn')}</h2>
-    <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong>, l'F24 o il foglio Excel delle spese di casa. Le bollette delle case vanno in Costi delle case.</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
+    <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong> o l'F24. Le bollette delle case vanno in Costi delle case.</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
     ${ctnPromHtml(st)}
     ${top ? form : ''}
@@ -7449,7 +7464,6 @@ function ctnView(){
     ${usc ? form : ''}
     ${ctnStoriciHtml(st, righe)}
     ${ctnMovHtml(st)}
-    ${ctnCasaHtml(st)}
     ${ctnImpHtml(st)}</div>`;
 }
 // Pagina "Costi delle case" (richiesta dell'utente 2026-12-13: a se', per una vista meno dispersiva): bollette, F24 e
@@ -7777,14 +7791,6 @@ function ctnMovHtml(st){
   return st.movimenti.length ? `<details class="card" data-ctn-det="mov" ${ctnOpen.has('mov') ? 'open' : ''}><summary><strong>Soldi spesi e aggiunti (${st.movimenti.length})</strong></summary>
     ${st.movimenti.slice(0, 40).map(v=>`<div class="fatt-order"><span>${fmtDate(v.data)} · ${esc((st.contenitori.find(c=>c.id===v.contenitore) || {}).nome)}${v.nota ? ' · '+esc(v.nota) : ''}</span><span>${v.importo > 0 ? '+' : ''}${fmtEuro(v.importo)} ${ctnAsk('delmov:'+v.id, 'delmov', v.id, 'annulla', 'Annullare?')}</span></div>`).join('')}</details>` : '';
 }
-function ctnCasaHtml(st){
-  const voci = ctnVoci(st), y = st.imp.annoCasa; if(!voci.length) return '';
-  const quadra = Math.abs(voci.reduce((s,v)=>s+v.annuo, 0) - (st.casa.totali[y] || 0)) < 0.02;
-  return `<details class="card" data-ctn-det="casa" ${ctnOpen.has('casa') ? 'open' : ''}><summary><strong>Quota per le case dal foglio Excel: ${fmtEuro(round2(voci.reduce((s,v)=>s+v.mensile, 0)))} al mese</strong></summary>
-    <div class="fc-note" style="margin:6px 0;">Dal foglio letto il ${fmtDate(st.casa.lettoIl)}: spese del <select id="ctnAnno" style="width:auto;padding:2px 6px;font-size:12px;" aria-label="Anno delle spese">${st.casa.anni.map(a=>`<option ${a===y ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select> divise per 12.${y===todayISO().slice(0,4) ? ' L\'anno non è finito: la media può essere un po\' bassa.' : ''} Per aggiornarle trascina di nuovo il foglio.</div>
-    ${quadra ? '' : '<div class="fatt-warn">Le voci non danno il totale in cima al foglio: controlla il file Excel.</div>'}
-    ${voci.map(v=>`<div class="ctn-voce"><span>${esc(v.gruppo)} · ${esc(v.voce)}</span><span class="fc-note">${fmtEuro(v.annuo)} l'anno</span><span>${v.mano!=null ? ctnLink('resetv', 'come nel foglio', v.k) : ''} <input data-ctn-voce="${esc(v.k)}" value="${fmtNum(round2(v.mensile))}" inputmode="decimal" aria-label="${esc(v.voce)} al mese"></span></div>`).join('')}</details>`;
-}
 function ctnImpHtml(st){
   const i = st.imp, inp = (k, l)=>`<div><label>${l}</label><input data-ctn-imp="${k}" aria-label="${l}" inputmode="decimal" value="${fmtNum(i[k])}"></div>`, mes = (k, l)=>`<div><label>${l}</label><input data-ctn-imp="${k}" aria-label="${l}" type="month" value="${esc(i[k])}"></div>`;
   return `<details class="card" data-ctn-det="imp" ${ctnOpen.has('imp') ? 'open' : ''}><summary><strong>Dati fiscali</strong></summary>
@@ -7967,7 +7973,6 @@ const ctnAct = {
   },
   reopen: async mese=>{ const { quote, confermato, noleggio, saltato, ...d } = ctnDocs.get('m_'+mese); await ctnWrite('m_'+mese, { ...d, modifiche: {} }); },
   resetq: async id=>{ const d = ctnDocs.get('m_'+ctnMese), mod = { ...(d.modifiche || {}) }; delete mod[id]; await ctnWrite('m_'+ctnMese, { ...d, modifiche: mod }); },
-  resetv: async k=>{ const c = ctnState().casa, mod = { ...c.modifiche }; delete mod[k]; await ctnSaveCfg({ casa: { ...c, modifiche: mod } }); },
   delmov: id=>ctnDel(id),
   newspesa: ()=>{ ctnEdit = { kind:'spesa', f: { data: todayISO() } }; },
   editspesa: id=>{ const s = ctnDocs.get(id); if(s) ctnEdit = { kind:'spesa', f: { ...s, id } }; },
@@ -8038,9 +8043,7 @@ function bindCtn(main){
       else if(t.id==='ctnSpCasa' || t.id==='ctnSpVoce'){ ctnSpeseFiltro = { ...ctnSpeseFiltro, [t.id==='ctnSpCasa' ? 'casa' : 'voce']: t.value }; t.blur(); renderMain(); }
       else if(t.id==='ctnIncasso'){ t.blur(); await ctnSaveCfg({ incassi: { ...ctnState().incassi, [ds.comp]: t.value } }); ctnRefresh(); }
       else if(t.id==='ctnFc'){ ctnConFc = t.checked; renderMain(); }
-      else if(t.id==='ctnAnno'){ t.blur(); await ctnSaveCfg({ imp: { ...ctnState().imp, annoCasa: t.value } }); ctnRefresh(); }
       else if(ds.ctnQuota){ const v = num(), d = ctnDocs.get('m_'+ctnMese); await ctnWrite('m_'+ctnMese, { ...d, modifiche: { ...(d.modifiche || {}), [ds.ctnQuota]: v } }); ctnRefresh(); }
-      else if(ds.ctnVoce){ const v = num(), c = ctnState().casa; await ctnSaveCfg({ casa: { ...c, modifiche: { ...c.modifiche, [ds.ctnVoce]: v } } }); ctnRefresh(); }
       else if(ds.ctnImp){
         if(t.type==='month'){ await ctnSaveCfg({ imp: { ...ctnState().imp, [ds.ctnImp]: t.value } }); ctnRefresh(); return; }
         const v = num(); if(v < 0 || (!['minimale', 'maternita', 'noleggio'].includes(ds.ctnImp) && v > 100)) throw new Error('Valore fuori misura.');
