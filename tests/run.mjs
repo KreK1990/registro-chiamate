@@ -2453,7 +2453,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         const b = ctnBanca(st);
         return [col, [e.conto, e.dal, e.al, e.movimenti.length, e.quadra, ctnChi(e.movimenti[0].desc)].join(' '), [...b.sp2m.keys()].sort().join(' '), b.nonTrovate.map(x => x.voce).join(' '),
           b.daReg.map(r => r.x.imp + ' ' + (r.come || {}).voce).join(' '), b.doppi.map(([x, y]) => x.d + ' ' + y.d + ' ' + x.imp).join(' '), b.rimborsi.map(r => [r.mese, r.atteso, r.arrivato].join(' ')).join(' '),
-          b.mov.filter(x => x.stornato).map(x => x.imp).join(' ')].join('|');
+          b.mov.filter(x => x.stornato).map(x => x.imp).join(' '), ctnBanca({ ...st, vaBene: ['r|2026-10'] }).rimborsi.length].join('|');
       })(),
       // una spesa che per caso ha l'importo di un pagamento PayPal non fa diventare PayPal un fornitore di casa
       inter: (() => { const sdd = (d, imp, chi) => ({ d, v: d, imp, desc: `ADDEBITO DIRETTO - ADDEBITO SDD CORE CREDITOR ID. IBAN ${chi} ID MANDATO X` });
@@ -2495,7 +2495,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.prom === 'ASILO 2026-08 2/2 2026-09-20, LUCE 2026-10 1/1 2026-11-08, ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva|ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva', 'da caricare: ' + r.prom);
   expect(r.anom === 'GAS 90 60 50', 'bollette fuori misura: ' + r.anom);
   expect(r.cassa === '0 140 40', 'spese attese nella previsione: ' + r.cassa);
-  expect(r.estratto === 'USCITE ENTRATE 10,00 € +2.000,00 €|9999 2026-09-30 2026-12-31 9 true LUCE PROVA S P A|l1 l2 ra rb|GAS|-45 LUCE|2026-11-15 2026-11-15 -500|2026-10 654.54 327.27|-100', 'estratto conto: ' + r.estratto);
+  expect(r.estratto === 'USCITE ENTRATE 10,00 € +2.000,00 €|9999 2026-09-30 2026-12-31 9 true LUCE PROVA S P A|l1 l2 ra rb|GAS|-45 LUCE|2026-11-15 2026-11-15 -500|2026-10 654.54 327.27|-100|0', 'estratto conto: ' + r.estratto);
   expect(r.inter === '-25 TELEPASS', 'PayPal non e\' un fornitore di casa: ' + r.inter);
   expect(r.parti === '-42.21 -42.21|2025-11', 'parti di una fattura nel conto: ' + r.parti);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
