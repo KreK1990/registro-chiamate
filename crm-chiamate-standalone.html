@@ -6680,11 +6680,26 @@ function ctnSpese(st, oggi = todayISO()){
   // al netto del rimborso: `lordo` e `rimb` per mostrarlo
   return out.map(x=>{ const r = ctnRimborso(st, x); return r ? { ...x, lordo: x.importo, rimb: r, importo: round2(x.importo - r) } : x; });
 }
+// Mese di riferimento di una spesa (richiesta dell'utente 2026-12-14: nel modulo il mese, non dal/al): da un periodo a giorni
+// il primo mese e' quello dell'inizio se comincia entro il 15, l'ultimo quello della fine se finisce dal 15; un periodo
+// corto a cavallo prende il mese di meta' periodo. ['AAAA-MM', 'AAAA-MM'] o ['', ''].
+const ctnFineMese = ym=>`${ym}-${String(new Date(+ym.slice(0,4), +ym.slice(5,7), 0).getDate()).padStart(2,'0')}`;
+function ctnMesiRif(dal, al){
+  if(!dal || !al || al < dal) return ['', ''];
+  let a = +dal.slice(8,10) <= 15 ? dal.slice(0,7) : ymAdd(dal.slice(0,7), 1), b = +al.slice(8,10) >= 15 ? al.slice(0,7) : ymAdd(al.slice(0,7), -1);
+  if(a > b){ const m = new Date((new Date(dal) .getTime() + new Date(al).getTime()) / 2).toISOString().slice(0,7); a = b = m; }
+  return [a, b];
+}
 // Mesi di competenza di una spesa (richiesta dell'utente 2026-12-14): con il periodo (dal-al) l'importo si divide sui mesi
 // del periodo in proporzione ai giorni, l'ultimo mese prende il resto dei centesimi; senza periodo, o per le spese che si
 // ripetono, tutto nel mese del pagamento. [[mese, importo], ...]
 function ctnQuote(s){
   if(!s.dal || !s.al || s.al < s.dal || s.ripeti || s.copia) return [[(s.pagata || s.data).slice(0,7), s.importo]];
+  if(s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7))){   // mesi interi (il mese di riferimento): parti uguali
+    const mesi = []; for(let ym = s.dal.slice(0,7); ym <= s.al.slice(0,7) && mesi.length < 36; ym = ymAdd(ym, 1)) mesi.push(ym);
+    let resto = s.importo;
+    return mesi.map((ym, i)=>{ const v = i===mesi.length - 1 ? round2(resto) : round2(s.importo / mesi.length); resto -= v; return [ym, v]; });
+  }
   const giorni = new Map(), fine = new Date(s.al+'T12:00:00Z');
   for(let d = new Date(s.dal+'T12:00:00Z'), n = 0; d <= fine && n < 800; d.setUTCDate(d.getUTCDate() + 1), n++){ const ym = d.toISOString().slice(0,7); giorni.set(ym, (giorni.get(ym) || 0) + 1); }
   const l = [...giorni], tot = l.reduce((a, x)=>a + x[1], 0);
@@ -6972,12 +6987,14 @@ function ctnParseBolletta(lines, nome){
   }
   const pagataIl = ctnData((/pagata il\s+(\S+)/i.exec(t) || [])[1]), sdd = /addebito diretto|addebito automatico|domiciliazion|domiciliat|\bSDD\b|salvo buon fine/i.test(t);
   const MM = 'gen|feb|mar|apr|mag|giu|lug|ago|set|ott|nov|dic', mm = x=>String(MM.split('|').indexOf(x.slice(0,3).toLowerCase()) + 1).padStart(2,'0');
+  const fattM = new RegExp(`\\b(?:fattura|bolletta|conto)\\s+(?:di\\s+)?(${MONTHS_LONG.join('|')})\\s+(\\d{4})\\b`, 'i').exec(piatto);   // "Fattura Luglio 2026"
   const perM = new RegExp(`\\bperiodo[:\\s]+(${MM})[a-z]*\\.?\\s+(\\d{4})(?:\\s*[-–]\\s*(${MM})[a-z]*\\.?\\s+(\\d{4}))?`, 'i').exec(piatto);
   // il periodo della bolletta: "da 25 novembre 2020 a 22 gennaio 2021", "Periodo DIC. 2025 - GEN. 2026", poi "dal ... al ..."
   // (non quello in cui comunicare l'autolettura), infine "periodo 01/12/2025 - 31/01/2026"
   const dalAl = lines.filter(l=>!/autolettur|comunic/i.test(l)).join('\n');
   const per = new RegExp(`\\bda\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})\\s+a\\s+(\\d{1,2}°?\\s+(?:${MONTHS_LONG.join('|')})\\s+\\d{4})`, 'i').exec(piatto)
     || (perM && [perM[0], `01/${mm(perM[1])}/${perM[2]}`, (()=>{ const y = perM[4] || perM[2], m = mm(perM[3] || perM[1]); return `${new Date(+y, +m, 0).getDate()}/${m}/${y}`; })()])
+    || (fattM && [fattM[0], `01/${mm(fattM[1])}/${fattM[2]}`, `${new Date(+fattM[2], +mm(fattM[1]), 0).getDate()}/${mm(fattM[1])}/${fattM[2]}`])
     || /\bdal\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})\s+al\s+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/i.exec(dalAl)
     || /\bperiodo[:\s]+(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})\s*[-–]\s*(\d{1,2}[\/.]\d{1,2}[\/.]\d{4})/i.exec(piatto);
   const emessa = ctnData((/data (?:fattura|emissione|documento|di emissione)[:\s]+([0-9.\/-]{8,10})/i.exec(t) || [])[1]);
@@ -7159,7 +7176,8 @@ function ctnFormHtml(st){
       ${(()=>{ const r = (st.rimborsi || {})[normName(f.casa || '')+'/'+normName(f.voce || '')];
         return `<div class="field-row">${ctnMoney('rimborso', r ? `Rimborso ricevuto (vuoto = ${fmtEuro(r.importo)} della voce, mai più della spesa)` : 'Rimborso ricevuto (facoltativo)', f.rimborso)}<div></div></div>`; })()}
       <label class="ctn-check" style="margin:2px 0 10px;"><input type="checkbox" name="pagata" ${f.pagata || !f.casaSpesa && !f.id ? 'checked' : ''}> Pagata, o addebitata in automatico in quella data</label>
-      <div class="field-row">${ctnField('dal', 'Periodo dal (facoltativo)', f.dal, 'type="date"')}${ctnField('al', 'al', f.al, 'type="date"')}</div>
+      ${(()=>{ const [a, b] = ctnMesiRif(f.dal, f.al);
+        return `<div class="field-row">${ctnField('meseDa', 'Mese di riferimento (vuoto = quello del pagamento)', a, 'type="month"')}${ctnField('meseA', 'Fino al mese, se copre più mesi (es. bolletta di due mesi)', b!==a ? b : '', 'type="month"')}</div>`; })()}
       <div class="field-row">${ctnField('fornitore', 'Fornitore', f.fornitore)}${ctnField('nota', 'Nota', f.nota)}</div>
       <div class="field-row"><label class="ctn-check"><input type="checkbox" name="ripeti" ${f.ripeti ? 'checked' : ''}> Uguale ogni mese (es. mutuo): la conto da sola nei mesi dopo</label>${ctnField('fino', 'Fino al mese (vuoto = sempre)', f.fino, 'type="month"')}</div>
       <div class="fc-note">${f.file ? `PDF ${esc(f.file.name)}: si salva con la spesa. ` : ''}${pdf}${ctnQueue.length ? ` Dopo questo: ${ctnQueue.length===1 ? 'un altro file' : `altri ${ctnQueue.length} file`}.` : ''}</div>`,
@@ -7389,7 +7407,7 @@ function ctnSpeseHtml(st, q){
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
     return `<div class="ctn-prev" style="${col}"><span>${monthLabel(ym)}</span>${gruppi.map(g=>`<span>${di(l, g).length ? fmtEuro(somma(di(l, g))) : '—'}</span>`).join('')}<strong>${l.length ? fmtEuro(somma(l)) : '—'}</strong></div>`; }).join('');
-  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${fmtDate(s.dal)}–${fmtDate(s.al)}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}</span>
+  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${(()=>{ const [a, b] = ctnMesiRif(s.dal, s.al); return s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7)) ? (a===b ? monthLabel(a) : `${monthLabel(a)} – ${monthLabel(b)}`) : `${fmtDate(s.dal)}–${fmtDate(s.al)}`; })()}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}</span>
     <span>${fmtEuro(s.intero ?? s.importo)}${s.rimb ? `<small style="display:block;color:var(--muted);">${fmtEuro(s.lordo)} − ${fmtEuro(s.rimb)} di rimborso</small>` : ''}${s.mesiN > 1 ? `<small style="display:block;color:var(--muted);">su ${s.mesiN} mesi${s.nelAnno!=null && Math.abs(s.nelAnno - s.intero) > 0.005 ? `, ${fmtEuro(s.nelAnno)} nel ${ya}` : ''}</small>` : ''} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
   // una scheda per parte: riepilogo e avvisi, una per casa (voci da aprire), mese per mese, elenco
   const perCasa = gruppi.map(voci).filter(Boolean);
@@ -7550,7 +7568,9 @@ async function ctnSalvaSpesa(d, f, st){
   const casa = gruppi.find(g=>normName(g)===normName(d.casa)) || d.casa.toUpperCase(), voce = voci.find(v=>normName(v)===normName(d.voce)) || d.voce.toUpperCase();
   if(!normName(casa) || !normName(voce)) throw new Error('Indica la casa e la voce.');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(d.data)) throw new Error('Indica la data.');
-  if(d.dal && d.al && d.al < d.dal) throw new Error('Il periodo finisce prima di cominciare.');
+  if(d.meseA && !d.meseDa) throw new Error('Indica il mese di riferimento.');
+  if(d.meseA && d.meseA < d.meseDa) throw new Error('L\'ultimo mese viene prima del mese di riferimento.');
+  d.dal = d.meseDa ? d.meseDa+'-01' : ''; d.al = d.meseDa ? ctnFineMese(d.meseA || d.meseDa) : '';
   const importo = ctnNum(d.importo, 'Importo', true);
   const s = { tipo:'spesa', casa, voce, importo, data: d.data, pagata: d.pagata ? d.data : '', dal: d.dal, al: d.al, fornitore: d.fornitore, nota: d.nota,
     ripeti: !!d.ripeti, fino: d.ripeti ? d.fino : '', chiave: f.chiave || '', rif: f.rif || '', pdf: f.pdf || [],

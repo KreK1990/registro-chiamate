@@ -2402,9 +2402,11 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       saldo: ctnSaldi(saldi)['casa-mare'],
       casaMese: ['2026-10', '2026-11', '2026-12'].map(m => ctnCasaMese(casaMese, m)).join('|'),
       // bolletta di due mesi: divisa in proporzione ai giorni; letta dal periodo "DIC. 2025 - GEN. 2026", non dall'autolettura
-      quote: [ctnQuote({ importo: 350.5, dal: '2025-12-01', al: '2026-01-31', data: '2026-03-16', pagata: '2026-03-16' }), ctnQuote({ importo: 45.6, dal: '2026-09-01', al: '2026-10-31', data: '2026-11-20' }), ctnQuote({ importo: 9, data: '2026-11-20', pagata: '' })]
+      quote: [ctnQuote({ importo: 350.5, dal: '2025-12-01', al: '2026-01-31', data: '2026-03-16', pagata: '2026-03-16' }), ctnQuote({ importo: 45.6, dal: '2026-09-01', al: '2026-10-31', data: '2026-11-20' }), ctnQuote({ importo: 30, dal: '2026-09-21', al: '2026-10-10', data: '2026-11-20' }), ctnQuote({ importo: 9, data: '2026-11-20', pagata: '' })]
         .map(q => q.map(x => x.join(':')).join(' ')).join('|'),
       competenza: ['2025-12', '2026-01', '2026-03'].map(m => ctnCasaMese(base({ casa: { anni: [], totali: {}, voci: [], modifiche: {} }, spese: [{ id: 'e', casa: 'MARE', voce: 'GAS', importo: 350.5, data: '2026-03-16', pagata: '2026-03-16', dal: '2025-12-01', al: '2026-01-31' }] }), m)).join('|'),
+      mesiRif: [ctnMesiRif('2025-12-01', '2026-01-31'), ctnMesiRif('2026-11-01', '2026-11-30'), ctnMesiRif('2021-09-18', '2021-09-30'), ctnMesiRif('2020-11-25', '2021-01-22'),
+        (b => ctnMesiRif(b.dal, b.al))(ctnParseBolletta(['TIM', 'Informazioni cliente Fattura Luglio 2026 Scadenza', 'Codice cliente: 123456', '€ 42,21 08 Agosto', 'Importo addebitato salvo buon fine', 'Fattura n.: X del 16/07/2026', 'Linea fissa e fibra', 'Totale da pagare € 42,21'], 't.pdf'))].map(x => x.join(' ')).join('|'),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2427,8 +2429,9 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.manca === 'LUCE 2/0', 'bollette mancanti: ' + r.manca);
   expect(r.saldo === -100, 'saldo della casa: solo le spese pagate da quando si usano i contenitori: ' + r.saldo);
   expect(r.casaMese === '100|45.6|0', 'casa mese per mese, dalla prima spesa registrata: ' + r.casaMese);
-  expect(r.quote === '2025-12:175.25 2026-01:175.25|2026-09:22.43 2026-10:23.17|2026-11:9', 'importo diviso sui mesi del periodo: ' + r.quote);
+  expect(r.quote === '2025-12:175.25 2026-01:175.25|2026-09:22.8 2026-10:22.8|2026-09:15 2026-10:15|2026-11:9', 'importo diviso sui mesi del periodo: ' + r.quote);
   expect(r.competenza === '175.25|175.25|0', 'la bolletta conta nei mesi di competenza, non in quello del pagamento: ' + r.competenza);
+  expect(r.mesiRif === '2025-12 2026-01|2026-11 2026-11|2021-09 2021-09|2020-12 2021-01|2026-07 2026-07', 'mese di riferimento dal periodo e da "Fattura Luglio 2026": ' + r.mesiRif);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
@@ -2449,7 +2452,7 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
     'Codice POD: IT001E12345678', 'Indirizzo di fornitura:', 'Via Finta 1, 00000 Mare', 'Consumo 120 kWh']));
   await page.waitForSelector('#ctnForm [name=casa]');
   const f = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#ctnForm [name]')].map(x => [x.name, x.type === 'checkbox' ? x.checked : x.value])));
-  expect(f.casa === 'MARE' && f.voce === 'LUCE' && f.importo === '45,60' && f.data === '2026-11-20' && f.pagata === true && f.dal === '2026-09-01' && f.al === '2026-10-31', 'bolletta letta: ' + JSON.stringify(f));
+  expect(f.casa === 'MARE' && f.voce === 'LUCE' && f.importo === '45,60' && f.data === '2026-11-20' && f.pagata === true && f.meseDa === '2026-09' && f.meseA === '2026-10', 'bolletta letta: ' + JSON.stringify(f));
   await page.click('#ctnForm [type=submit]');
   await page.waitForFunction(() => !document.getElementById('ctnForm') && ctnState().spese.length === 1);
   const s = await page.evaluate(() => ({ s: ctnState().spese[0], r: ctnState().regole['pod:IT001E12345678'], files: [...window.__fake.files.keys()] }));
@@ -2531,7 +2534,7 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   if (shotsDir) await page.locator('.ctn-spdett').screenshot({ path: shotsDir + '/spese-voce-mesi.png' });
   const mesi = await page.evaluate(() => [...document.querySelectorAll('.ctn-spdett .ctn-12m')[0].children].map(d => d.className + ':' + d.querySelector('strong').textContent));
   // la bolletta di 45,60 per settembre-ottobre: divisa sui due mesi; gli altri mesi passati vuoti (meno della meta' pieni: non segnati)
-  expect(mesi[8] === 'pieno:22,43' && mesi[9] === 'pieno:23,17' && mesi[0] === ':—' && mesi[11] === (new Date().getMonth() === 11 ? ':—' : 'futuro:'), 'mesi della voce: ' + mesi.join(' '));
+  expect(mesi[8] === 'pieno:22,80' && mesi[9] === 'pieno:22,80' && mesi[0] === ':—' && mesi[11] === (new Date().getMonth() === 11 ? ':—' : 'futuro:'), 'mesi della voce: ' + mesi.join(' '));
   await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
   await page.waitForFunction(() => !document.querySelector('.ctn-spdett'));
   // con la voce presente in quasi tutti i mesi, quello dimenticato si vede
