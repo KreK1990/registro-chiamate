@@ -6545,7 +6545,7 @@ function bindFatt(main){
 const CTN_DEF = { aliquota: 15, riduzione: 0, coeff: 62, minimale: 18808, aliqInps: 24.48, maternita: 7.44, enasarco: 8.5, annoCasa: '', aliqGs: 26.07, commDal: '', inizio: '' };
 const CTN_BASE = [{ id:'inps', nome:'Contributi INPS', tipo:'inps', saldoIniziale: 0 }, { id:'tasse', nome:'Imposta sostitutiva', tipo:'tasse', saldoIniziale: 0 }];
 const CTN_FISC = ['inps', 'tasse'], CTN_BOLLO = 2, CTN_MESI_PREV = 6;
-let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '', ctnCassaC = '', ctnSpeseFiltro = { casa: '', voce: '' }, ctnSpVoci = new Set(), ctnPagina = '';
+let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg = '', ctnConfirm = '', ctnConFc = false, ctnTimer = null, ctnAnnoVers = '', ctnSpeseAnno = '', ctnCassaC = '', ctnBancaTutti = new Set(), ctnSpeseFiltro = { casa: '', voce: '' }, ctnSpVoci = new Set(), ctnPagina = '';
 const ctnOpen = new Set();
 const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -6807,6 +6807,12 @@ function ctnChi(desc){
   if((m = /PRESSO\s+(.+?)\s+-/.exec(desc))) return m[1];
   return desc.split(' - ')[0];
 }
+// Stesso nome? Una parola di almeno 4 lettere in comune tra fornitore (o voce) della spesa e controparte del movimento.
+const CTN_PAROLE_VUOTE = new Set(['italia', 'energia', 'servizi', 'servizio', 'societa', 'europe', 'gruppo', 'spese']);
+const ctnParole = t=>normName(t).split(/\s+/).filter(w=>w.length >= 4 && !CTN_PAROLE_VUOTE.has(w));
+const ctnSimile = (a, b)=>{ const p = new Set(ctnParole(a)); return ctnParole(b).some(w=>p.has(w)); };
+// Intermediari di pagamento: non dicono chi e' stato pagato davvero, non si imparano come fornitori di casa.
+const CTN_INTERMEDIARI = /PAYPAL|SATISPAY|AMAZON|GOOGLE|APPLE|NEXI|SUMUP|STRIPE|KLARNA|SCALAPAY/i;
 const ctnChiK = c=>normName(c).replace(/\b(s ?p ?a|s ?r ?l|s ?a|s ?c ?a|spa|srl|et cie|o tim)\b/g, '').replace(/\s+/g, ' ').trim();
 // Un'uscita annullata (`stornato`): un accredito dello stesso importo nei 4 mesi dopo che e' uno storno o un reso della
 // banca, o che arriva dalla stessa controparte; ogni accredito annulla una sola uscita.
@@ -6833,9 +6839,9 @@ function ctnAbbina(st, oggi = todayISO()){
   const usc = mov.filter(x=>x.imp < 0 && !x.stornato && !/^GIRO/.test(x.tipo)), per = new Map(), usato = new Set(), sp2m = new Map(), m2sp = new Map();
   usc.forEach(x=>{ const k = Math.round(-x.imp * 100); per.set(k, [...(per.get(k) || []), x]); });
   const gg = (a, b)=>(new Date(a) - new Date(b)) / 864e5;
-  const cerca = (cent, d)=>(per.get(cent) || []).filter(x=>!usato.has(x.id)).map(x=>({ x, dist: Math.min(...[x.d, x.v].map(t=>{ const g = gg(t, d); return g >= -5 && g <= 10 ? Math.abs(g) : 99; })) })).filter(c=>c.dist < 99).sort((a,b)=>a.dist - b.dist)[0];
+  const cerca = (cent, d, s)=>(per.get(cent) || []).filter(x=>!usato.has(x.id)).map(x=>({ x, nome: s && ctnSimile(s.fornitore || s.voce || '', x.chi) ? 0 : 1, dist: Math.min(...[x.d, x.v].map(t=>{ const g = gg(t, d); return g >= -5 && g <= 10 ? Math.abs(g) : 99; })) })).filter(c=>c.dist < 99).sort((a,b)=>a.nome - b.nome || a.dist - b.dist)[0];
   const spese = ctnSpese(st, oggi).filter(x=>ctnPagata(x, oggi) && coperto(x.pagata)).sort((a,b)=>a.pagata.localeCompare(b.pagata));
-  spese.forEach(x=>{ const c = cerca(Math.round((x.lordo ?? x.importo) * 100), x.pagata); if(c){ usato.add(c.x.id); sp2m.set(x.id, c.x); m2sp.set(c.x.id, [x]); } });
+  spese.forEach(x=>{ const c = cerca(Math.round((x.lordo ?? x.importo) * 100), x.pagata, x); if(c){ usato.add(c.x.id); sp2m.set(x.id, c.x); m2sp.set(c.x.id, [x]); } });
   const resto = new Map(); spese.filter(x=>!sp2m.has(x.id) && !x.copia).forEach(x=>resto.set(x.pagata, [...(resto.get(x.pagata) || []), x]));
   resto.forEach((l, d)=>{ if(l.length < 2) return; const c = cerca(Math.round(l.reduce((a, x)=>a + (x.lordo ?? x.importo), 0) * 100), d); if(c){ usato.add(c.x.id); l.forEach(x=>sp2m.set(x.id, c.x)); m2sp.set(c.x.id, l); } });
   // poi una piccola differenza (es. la commissione del pagoPA, a parte nel conto): al massimo 3 euro o il 2%, entro 2 giorni
@@ -6858,13 +6864,18 @@ function ctnBanca(st, ab = ctnAbbina(st)){
   if(!ab.ultimo) return null;
   const ign = new Set(st.ecIgnora || []), dal = addDaysISO(ab.ultimo, -365), noti = new Map();
   const perId = new Map(ab.mov.map(x=>[x.id, x]));
-  ab.m2sp.forEach((l, id)=>{ const x = perId.get(id); if(x && x.chi!=='F24') noti.set(ctnChiK(x.chi), l[0]); });
+  // controparti imparate: con il nome del fornitore della spesa, o con almeno 4 pagamenti su 10 abbinati a spese di casa
+  // (negli ultimi 2 anni); mai gli intermediari come PayPal
+  const tot = new Map(), abb = new Map();
+  ab.mov.filter(x=>x.imp < 0 && !x.stornato && x.d > addDaysISO(ab.ultimo, -730)).forEach(x=>tot.set(x.chiK, (tot.get(x.chiK) || 0) + 1));
+  ab.m2sp.forEach((l, id)=>{ const x = perId.get(id); if(x && x.chi!=='F24' && !CTN_INTERMEDIARI.test(x.chi)) abb.set(x.chiK, [...(abb.get(x.chiK) || []), [x, l[0]]]); });
+  abb.forEach((l, k)=>{ const sp = l[l.length - 1][1]; if(l.some(([m, z])=>ctnSimile(z.fornitore || z.voce || '', m.chi)) || l.length / (tot.get(k) || l.length) >= 0.4) noti.set(k, sp); });
   const conSpesa = new Set(ab.m2sp.keys());
   // gli F24 gia' segnati nella pagina principale (uscite e scadenze pagate: imposte e contributi) non sono spese di casa
   const fisco = [...(st.uscite || []).map(u=>[u.importo, u.data]), ...(st.scadenze || []).filter(x=>x.pagata).map(x=>[x.importo, typeof x.pagata==='string' ? x.pagata : x.data])];
   const giaF24 = x=>fisco.some(([v, d])=>Math.abs((v || 0) + x.imp) < 0.01 && d && Math.abs(new Date(d) - new Date(x.d)) <= 20 * 864e5);
   let daReg = ab.mov.filter(x=>x.imp < 0 && !x.stornato && x.d > dal && !conSpesa.has(x.id) && !ign.has(x.id) && !/^(GIRO|PAGAMENTO CARTA|PRELIEVO|CANONE|COMMISSION|IMPOSTA DI BOLLO|BOLLI)/.test(x.tipo)
-    && (noti.has(ctnChiK(x.chi)) || /^PAGAMENTO (F24|I24|PAGOPA)/.test(x.tipo) && !giaF24(x))).map(x=>({ x, come: noti.get(ctnChiK(x.chi)) || null }));
+    && (noti.has(ctnChiK(x.chi)) || /^PAGAMENTO (F24|I24|PAGOPA)/.test(x.tipo) && !giaF24(x))).map(x=>({ x, come: noti.get(ctnChiK(x.chi)) || null })).sort((a,b)=>b.x.d.localeCompare(a.x.d));
   const nonTrovate = ab.spese.filter(x=>!ab.sp2m.has(x.id) && x.pagata > dal && !x.copia);
   const doppi = [], vist = new Set();
   const nota = x=>normName((/NOTE:(.*)$/.exec(x.desc) || [, ''])[1]);
@@ -7452,11 +7463,11 @@ function ctnBancaHtml(st){
   const b = ctnBanca(st), soloNome = g=>ctnNomeCasa(st, g).replace(/^Casa /, ''), max = 25;
   const nota = x=>{ const n = (/NOTE:(.*)$/.exec(x.desc) || [, ''])[1].trim(); return n ? ' · '+esc(n.slice(0, 70)) : ''; };
   const buchi = ee.slice(1).map((e, i)=>e.dal!==ee[i].al ? `dal ${fmtDate(ee[i].al)} al ${fmtDate(e.dal)}` : '').filter(Boolean);
-  const troppi = (l, f)=>l.slice(0, max).map(f).join('')+(l.length > max ? `<div class="fc-note">e altri ${l.length - max}</div>` : '');
-  const daReg = b.daReg.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Addebiti di casa non registrati (${b.daReg.length})</strong>${troppi(b.daReg, ({ x, come })=>`<div class="fatt-order"><span>${fmtDate(x.d)} · <strong>${fmtEuro(-x.imp)}</strong> · ${esc(x.chi)}${nota(x)}<br><small class="fc-note">${come ? `di solito ${esc(come.voce)} di ${esc(soloNome(come.casa))}` : /F24|I24/.test(x.tipo) ? 'F24: se è IMU o TARI registralo qui, se sono imposte o contributi segnalo nella pagina principale' : esc(x.tipo.toLowerCase())}</small></span><span>${ctnLink('ecreg', 'registra', x.id)} · ${ctnLink('ecign', 'non è di casa', x.id)}</span></div>`)}</div>` : '';
+  const troppi = (l, f, k)=>(ctnBancaTutti.has(k) ? l : l.slice(0, max)).map(f).join('')+(l.length > max ? `<div style="margin-top:4px;">${ctnLink('ectutti', ctnBancaTutti.has(k) ? 'mostra meno' : `mostra tutti (altri ${l.length - max})`, k)}</div>` : '');
+  const daReg = b.daReg.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Addebiti di casa non registrati (${b.daReg.length})</strong>${troppi(b.daReg, ({ x, come })=>`<div class="fatt-order"><span>${fmtDate(x.d)} · <strong>${fmtEuro(-x.imp)}</strong> · ${esc(x.chi)}${nota(x)}<br><small class="fc-note">${come ? `di solito ${esc(come.voce)} di ${esc(soloNome(come.casa))}` : /F24|I24/.test(x.tipo) ? 'F24: se è IMU o TARI registralo qui, se sono imposte o contributi segnalo nella pagina principale' : esc(x.tipo.toLowerCase())}</small></span><span>${ctnLink('ecreg', 'registra', x.id)} · ${ctnLink('ecign', 'non è di casa', x.id)}</span></div>`, 'reg')}</div>` : '';
   const doppi = b.doppi.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Pagati due volte? (${b.doppi.length})</strong>${b.doppi.map(([x, y])=>`<div class="fatt-order"><span class="pdf-warn">${fmtDate(x.d)} e ${fmtDate(y.d)} · <strong>${fmtEuro(-x.imp)}</strong> a ${esc(x.chi)}${nota(x)}</span><span>${ctnLink('ecign', 'non è doppio', x.id+'+'+y.id)}</span></div>`).join('')}<div class="fc-note">Stesso importo alla stessa controparte a pochi giorni di distanza, e nessun rimborso uguale nei 4 mesi dopo.</div></div>` : '';
   const rimb = b.rimborsi.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Rimborsi dell'asilo non arrivati (${b.rimborsi.length})</strong>${b.rimborsi.map(r=>`<div class="fatt-order"><span>${monthLabel(r.mese)}</span><span>attesi ${fmtEuro(r.atteso)}, arrivati ${fmtEuro(r.arrivato)} dall'INPS</span></div>`).join('')}</div>` : '';
-  const nonTr = b.nonTrovate.length ? `<details style="margin:8px 0;"><summary><strong style="font-size:13px;">Registrate come pagate ma non trovate nel conto (${b.nonTrovate.length})</strong></summary>${troppi(b.nonTrovate, x=>`<div class="fatt-order"><span>${fmtDate(x.pagata)} · ${esc(soloNome(x.casa))} · ${esc(x.voce)}${x.fornitore ? ' · '+esc(x.fornitore) : ''}${b.annullate.has(x.id) ? ` · <span class="pdf-warn">pagamento restituito il ${fmtDate(b.annullate.get(x.id).stornato.d)}: forse va eliminata</span>` : ''}</span><span>${fmtEuro(x.lordo ?? x.importo)} ${ctnLink('editspesa', 'modifica', x.id.split('@')[0])}</span></div>`)}<div class="fc-note">Forse pagate da un altro conto o con la carta, o con data o importo diversi: controlla.</div></details>` : '';
+  const nonTr = b.nonTrovate.length ? `<details style="margin:8px 0;"><summary><strong style="font-size:13px;">Registrate come pagate ma non trovate nel conto (${b.nonTrovate.length})</strong></summary>${troppi(b.nonTrovate, x=>`<div class="fatt-order"><span>${fmtDate(x.pagata)} · ${esc(soloNome(x.casa))} · ${esc(x.voce)}${x.fornitore ? ' · '+esc(x.fornitore) : ''}${b.annullate.has(x.id) ? ` · <span class="pdf-warn">pagamento restituito il ${fmtDate(b.annullate.get(x.id).stornato.d)}: forse va eliminata</span>` : ''}</span><span>${fmtEuro(x.lordo ?? x.importo)} ${ctnLink('editspesa', 'modifica', x.id.split('@')[0])}</span></div>`, 'non')}<div class="fc-note">Forse pagate da un altro conto o con la carta, o con data o importo diversi: controlla.</div></details>` : '';
   return `<div class="card ctn-sp-card"><h3>Dalla banca</h3>
     <div class="fc-note" style="margin-bottom:6px;">${ee.length===1 ? 'Un estratto conto' : ee.length+' estratti conto'}, dal ${fmtDate(b.primo)} al ${fmtDate(b.ultimo)}: ${b.sp2m.size} spese pagate trovate nel conto. Quando esce il prossimo, trascinalo qui sopra.</div>
     ${ee.filter(e=>!e.quadra).map(e=>`<div class="fatt-warn">L'estratto conto al ${fmtDate(e.al)} non torna con i saldi: alcuni movimenti potrebbero essere letti male.</div>`).join('')}
@@ -7977,6 +7988,7 @@ const ctnAct = {
     const x = r.x, n = (/NOTE:(.*)$/.exec(x.desc) || [, ''])[1].trim();
     ctnEdit = { kind:'spesa', f: { casa: r.come ? r.come.casa : '', voce: r.come ? r.come.voce : '', importo: -x.imp, data: x.d, pagata: x.d, fornitore: x.chi==='F24' ? '' : x.chi, nota: n.slice(0, 80), avvisi: ['Dal conto in banca: controlla casa, voce e mese di riferimento. Se hai il PDF della bolletta, premi Annulla e trascinalo qui sopra.'] } };
   },
+  ectutti: k=>{ if(ctnBancaTutti.has(k)) ctnBancaTutti.delete(k); else ctnBancaTutti.add(k); },
   ecign: async id=>{ const st = ctnState(); await ctnSaveCfg({ ecIgnora: [...new Set([...st.ecIgnora, id])] }); ctnMsg = 'Fatto, non te lo segnalo più.'; },
   esporta: async y=>{ try{ await ctnEsporta(ctnState(), y); }catch(e){ ctnMsg = 'Impossibile creare il file Excel: '+(e.message || e); renderMain(); } return true; },
   pdfspesa: async k=>{
