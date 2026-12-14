@@ -6976,7 +6976,7 @@ function ctnParseBonifico(lines){
 function ctnParseBolletta(lines, nome){
   const t = lines.join('\n'), piatto = t.replace(/\n/g, ' ');
   if(!/bolletta|fattura|avviso di pagamento|documento di sintesi|totale avviso/i.test(t) || /ENASARCO|Netto a pagare/i.test(t)) return null;
-  if(!/\bPDR\b|\bPOD\b|\bkwh\b|\bsmc\b|\bsm3\b|\bfibra\b|internet|\badsl\b|linea telefonica|\bTARI\b|rifiuti|servizio idrico/i.test(t)) return null;
+  if(!/\bPDR\b|\bPOD\b|\bkwh\b|\bsmc\b|\bsm3\b|\bfibra\b|internet|\badsl\b|linea telefonica|\bSIM\b|\bgiga\b|telefonia mobile|\bTARI\b|rifiuti|servizio idrico/i.test(t)) return null;
   const primo = res=>{ for(const re of res){ const m = new RegExp(re, 'i').exec(t); if(m) return parseEuro(m[1]); } return null; };
   const importo = primo(['totale (?:complessivo )?da pagare[^\\d\\n]{0,25}'+CTN_EURO, 'importo da pagare[^\\d\\n]{0,20}'+CTN_EURO, 'totale bolletta[^\\d\\n]{0,20}'+CTN_EURO, 'totale avviso[^\\d\\n]{0,20}'+CTN_EURO,
     'totale fattura[^\\d\\n]{0,20}'+CTN_EURO, 'quanto devo pagare\\?[\\s\\S]{0,120}?'+CTN_EURO+'\\s*€', 'dovrai pagare[\\s\\S]{0,150}?'+CTN_EURO+'\\s*€']);
@@ -7008,6 +7008,27 @@ function ctnParseBolletta(lines, nome){
   if(!pagata && !scadenza) avvisi.push('Scadenza non trovata: controlla la data.');
   return { casaSpesa: true, voce: ctnVoceDa(t), importo, data: pagata || scadenza || emessa || ctnDataDaNome(nome) || (per ? ctnData(per[2]) : '') || todayISO(), pagata, dal: per ? ctnData(per[1]) : '', al: per ? ctnData(per[2]) : '',
     chiave, fornitore: forn ? forn[1] : '', luogo: i >= 0 ? lines.slice(i, i + 3).join(' ') : '', testo: t, avvisi };
+}
+// Fattura del telefono con piu' servizi (richiesta dell'utente 2026-12-14, fattura TIM): ogni riga del dettaglio dei costi
+// (dopo un'intestazione "... Rif. IVA IVA incl." e fino a "Totale da pagare") va su TELEFONO se e' della linea mobile
+// (ricariche, giga, SIM), su TV se e' un abbonamento TV (TIMVISION, Disney+, ...), altrimenti sulla voce della sezione
+// (Offerte TIM Mobile, Offerte TV) o su INTERNET (linea di casa, modem, telefonate dal fisso, promozioni). Se le righe
+// tornano con il totale da pagare: una spesa per voce, altrimenti null (resta la bolletta intera).
+function ctnDividiTelefonia(lines, b){
+  const i0 = lines.findIndex(l=>/Rif\. IVA\s+IVA incl/i.test(l)), i1 = lines.findIndex((l, i)=>i > i0 && /^totale da pagare/i.test(l));
+  if(i0 < 0 || i1 < 0 || b.importo==null) return null;
+  const tot = {}, nomi = {}; let sez = 'INTERNET';
+  lines.slice(i0, i1).forEach(l=>{
+    if(/Rif\. IVA/i.test(l)){ sez = /mobile/i.test(l) ? 'TELEFONO' : /\btv\b/i.test(l) ? 'TV' : 'INTERNET'; return; }
+    const m = /(-?\d{1,3}(?:\.\d{3})*,\d{2})\s*$/.exec(l); if(!m || /\btotale\b/i.test(l)) return;
+    const voce = /timvision|disney|netflix|dazn|\bsky\b|now tv|prime video|\binfinity\b/i.test(l) ? 'TV' : /ricarica|\bgiga\b|\bsim\b|mobile/i.test(l) ? 'TELEFONO' : sez;
+    tot[voce] = round2((tot[voce] || 0) + parseEuro(m[1]));
+    const nome = l.replace(/\s+\d{2} \w{3} \d{2}.*$|\s+(?:F\.C\.I\.|\d+%).*$|\s+n\. \d+.*$|\s+\d+ \d{2}:\d{2}:\d{2}.*$/, '').trim(); if(parseEuro(m[1])) (nomi[voce] = nomi[voce] || new Set()).add(nome);
+  });
+  const voci = Object.keys(tot).filter(v=>tot[v] || Object.keys(tot).length===1);
+  if(!voci.length || Math.abs(voci.reduce((a, v)=>a + tot[v], 0) - b.importo) > 0.05) return null;
+  const euro = n=>n.toFixed(2).replace('.', ',');
+  return voci.map(v=>({ ...b, voce: v, importo: tot[v], nota: voci.length > 1 ? `${[...(nomi[v] || [])].slice(0, 3).join(', ')} (parte di una fattura da ${euro(b.importo)} €)` : b.nota || '' }));
 }
 // Casa e voce proposte: la regola salvata per la fornitura, altrimenti il nome di una casa vicino all'indirizzo di fornitura
 // (o, a parita', quello che compare piu' volte fuori dagli indirizzi di fatturazione).
@@ -7053,7 +7074,7 @@ async function ctnReadPdf(file){
     return futuri;
   }
   const bolletta = ctnParseBolletta(lines, file.name);
-  return [bolletta || ctnParseFattura(lines)];
+  return bolletta ? ctnDividiTelefonia(lines, bolletta) || [bolletta] : [ctnParseFattura(lines)];
 }
 // Foglio delle spese: riga 2 gli anni, colonna A le voci; una riga con SOMMA in colonna B e' il nome di una casa.
 async function ctnReadSheet(file){
@@ -7180,7 +7201,7 @@ function ctnFormHtml(st){
         return `<div class="field-row">${ctnField('meseDa', 'Mese di riferimento (vuoto = quello del pagamento)', a, 'type="month"')}${ctnField('meseA', 'Fino al mese, se copre più mesi (es. bolletta di due mesi)', b!==a ? b : '', 'type="month"')}</div>`; })()}
       <div class="field-row">${ctnField('fornitore', 'Fornitore', f.fornitore)}${ctnField('nota', 'Nota', f.nota)}</div>
       <div class="field-row"><label class="ctn-check"><input type="checkbox" name="ripeti" ${f.ripeti ? 'checked' : ''}> Uguale ogni mese (es. mutuo): la conto da sola nei mesi dopo</label>${ctnField('fino', 'Fino al mese (vuoto = sempre)', f.fino, 'type="month"')}</div>
-      <div class="fc-note">${f.file ? `PDF ${esc(f.file.name)}: si salva con la spesa. ` : ''}${pdf}${ctnQueue.length ? ` Dopo questo: ${ctnQueue.length===1 ? 'un altro file' : `altri ${ctnQueue.length} file`}.` : ''}</div>`,
+      <div class="fc-note">${f.file ? `PDF ${esc(f.file.name)}: si salva con la spesa. ` : ''}${pdf}${ctnQueue.length ? ` Dopo questa: ${ctnQueue.length===1 ? 'un\'altra spesa' : `altre ${ctnQueue.length} spese`} da controllare.` : ''}</div>`,
       f.id ? ctnAsk('delspesa', 'delspesa', f.id, 'elimina', 'Eliminare la spesa e il suo PDF?') : '');
   }
   if(e.kind==='usc') return ctnForm('F24 o altra spesa già pagata', `<div class="fc-note" style="margin-bottom:8px;">Serve solo per la tabella mese per mese. Le scadenze segnate come pagate ci sono già.</div>

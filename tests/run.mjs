@@ -2407,6 +2407,14 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       competenza: ['2025-12', '2026-01', '2026-03'].map(m => ctnCasaMese(base({ casa: { anni: [], totali: {}, voci: [], modifiche: {} }, spese: [{ id: 'e', casa: 'MARE', voce: 'GAS', importo: 350.5, data: '2026-03-16', pagata: '2026-03-16', dal: '2025-12-01', al: '2026-01-31' }] }), m)).join('|'),
       mesiRif: [ctnMesiRif('2025-12-01', '2026-01-31'), ctnMesiRif('2026-11-01', '2026-11-30'), ctnMesiRif('2021-09-18', '2021-09-30'), ctnMesiRif('2020-11-25', '2021-01-22'),
         (b => ctnMesiRif(b.dal, b.al))(ctnParseBolletta(['TIM', 'Informazioni cliente Fattura Luglio 2026 Scadenza', 'Codice cliente: 123456', '€ 42,21 08 Agosto', 'Importo addebitato salvo buon fine', 'Fattura n.: X del 16/07/2026', 'Linea fissa e fibra', 'Totale da pagare € 42,21'], 't.pdf'))].map(x => x.join(' ')).join('|'),
+      // fattura del telefono con piu' servizi: una spesa per voce, le righe tornano con il totale
+      tim: (() => { const l = ['Fattura Novembre 2026', 'Fibra e linea di casa', 'Totale da pagare € 51,02', 'Offerta TIM Fisso Periodo Rif. IVA IVA incl.', 'Premium Fibra 01 ott 26 - 31 ott 26 22% 26,90', 'Opzione Voce 01 nov 26 - 30 nov 26 22% 5,00', 'Sconto Opzione Voce 01 nov 26 - 30 nov 26 22% -5,00', 'Offerta TIM Fisso Totale 26,90',
+          'TIM Unica Periodo Rif. IVA IVA incl.', 'TIM Unica Power 01 nov 26 - 30 nov 26 22% 1,90', 'TIM Unica Totale 1,90', 'Offerte TIM Mobile Periodo Rif. IVA IVA incl.', 'Incluse in TIM UNICA', 'Ricarica automatica per rinnovo offerta n. 3000000000 01 ott 26 F.C.I. 9,99', 'Ricarica automatica su base soglia n. 3000000000 04 ott 26 F.C.I. 5,00',
+          'Bonus Giga illimitati n. 3000000000 F.C.I. 0,00', 'Offerte TIM Mobile Totale 14,99', 'Offerte TV Periodo Rif. IVA IVA incl.', 'TIMVISION con Disney+ 07 ott 26 - 31 ott 26 22% 3,23', 'TIMVISION con Disney+ 01 nov 26 - 30 nov 26 22% 4,00', 'Offerte TV Totale 7,23', 'Totale da pagare € 51,02'];
+        const b = ctnParseBolletta(l, 't.pdf'), solo = ['Fattura Dicembre 2025', 'Fibra', 'Offerta TIM Periodo Rif. IVA IVA incl.', 'TIM WiFi Fibra 01 dic 25 - 31 dic 25 22% 23,80', 'Offerta TIM Totale 23,80', 'Altri importi Periodo Rif. IVA IVA incl.', 'Promo Special 01 dic 25 - 31 dic 25 22% -3,00', 'Rata modem 21/24 F.C.I. 10,00', 'Totale da pagare € 30,80'];
+        const sbagliata = l.map(x => x.replace('14,99', '14,99').replace('F.C.I. 5,00', 'F.C.I. 6,00'));
+        return [ctnDividiTelefonia(l, b).map(x => x.voce + ' ' + x.importo).join(', '), ctnDividiTelefonia(solo, ctnParseBolletta(solo, 's.pdf')).map(x => x.voce + ' ' + x.importo).join(', '), ctnDividiTelefonia(sbagliata, ctnParseBolletta(sbagliata, 'x.pdf'))].join('|'); })(),
+      mobile: (b => b.voce + ' ' + b.importo)(ctnParseBolletta(['Fattura n. 1 del 05/11/2026', 'Il tuo piano mobile: Giga illimitati e minuti', 'SIM 3000000000', 'Totale da pagare 12,99 €', 'Scadenza 20/11/2026'], 'm.pdf')),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2432,6 +2440,8 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.quote === '2025-12:175.25 2026-01:175.25|2026-09:22.8 2026-10:22.8|2026-09:15 2026-10:15|2026-11:9', 'importo diviso sui mesi del periodo: ' + r.quote);
   expect(r.competenza === '175.25|175.25|0', 'la bolletta conta nei mesi di competenza, non in quello del pagamento: ' + r.competenza);
   expect(r.mesiRif === '2025-12 2026-01|2026-11 2026-11|2021-09 2021-09|2020-12 2021-01|2026-07 2026-07', 'mese di riferimento dal periodo e da "Fattura Luglio 2026": ' + r.mesiRif);
+  expect(r.mobile === 'TELEFONO 12.99', 'bolletta di solo telefono mobile: ' + r.mobile);
+  expect(r.tim === 'INTERNET 28.8, TELEFONO 14.99, TV 7.23|INTERNET 30.8|', 'fattura del telefono divisa per servizio: ' + r.tim);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
@@ -2508,6 +2518,21 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   const txtRette = await page.evaluate(() => document.getElementById('ctnRoot').innerText);
   expect(!/TRNPROVA/.test(txtRette) && !/doppione\?/.test(txtRette), 'codice del bonifico a video o rette segnate come doppioni');
   await page.evaluate(async () => { ctnSpVoci.delete('lago/asilo'); for (const x of ctnState().spese.filter(x => x.voce === 'ASILO')) await ctnDel(x.id); await ctnSaveCfg({ rimborsi: {} }); });
+  // fattura del telefono trascinata: tre spese (internet, telefono, TV) da confermare una dopo l'altra, ognuna con il PDF
+  await ctnDrop(page, 'tim.pdf', fakeLinesPdf(['Fattura Novembre 2026', 'Codice cliente: 7777777', 'Fibra e linea di casa', 'Offerta Fisso Periodo Rif. IVA IVA incl.', 'Fibra 01 nov 26 - 30 nov 26 22% 28,80', 'Offerta Fisso Totale 28,80',
+    'Offerte Mobile Periodo Rif. IVA IVA incl.', 'Ricarica automatica n. 3000000000 01 ott 26 F.C.I. 14,99', 'Offerte Mobile Totale 14,99', 'Offerte TV Periodo Rif. IVA IVA incl.', 'TIMVISION con Disney+ 01 nov 26 - 30 nov 26 22% 7,23', 'Offerte TV Totale 7,23', 'Totale da pagare € 51,02', 'Addebito diretto SDD', 'Scadenza 09/12/2026']));
+  const vociTim = [];
+  for (let i = 0; i < 3; i++) {
+    await page.waitForSelector('#ctnForm [name=casa]');
+    vociTim.push(await page.inputValue('#ctnForm [name=voce]') + ' ' + await page.inputValue('#ctnForm [name=importo]') + ' ' + await page.inputValue('#ctnForm [name=meseDa]'));
+    await page.fill('#ctnForm [name=casa]', 'LAGO');
+    await page.click('#ctnForm [type=submit]');
+    await page.waitForFunction(n => ctnState().spese.filter(x => x.casa === 'LAGO' && x.voce !== 'TARI').length === n, i + 1);
+  }
+  expect(vociTim.join('|') === 'INTERNET 28,80 2026-11|TELEFONO 14,99 2026-11|TV 7,23 2026-11', 'parti della fattura: ' + vociTim.join('|'));
+  const tim = await page.evaluate(() => ctnState().spese.filter(x => x.casa === 'LAGO' && x.voce !== 'TARI').map(x => x.voce + ':' + (x.pdf || []).length).sort().join(' '));
+  expect(tim === 'INTERNET:1 TELEFONO:1 TV:1', 'tre spese con il PDF: ' + tim);
+  await page.evaluate(async () => { for (const x of ctnState().spese.filter(x => x.casa === 'LAGO' && x.voce !== 'TARI')) await ctnDel(x.id); });
   // un avviso gia' pagato non si riaggiunge
   await page.click('[data-ctn=newspesa]');
   await page.fill('#ctnForm [name=casa]', 'LAGO'); await page.fill('#ctnForm [name=voce]', 'TARI'); await page.fill('#ctnForm [name=importo]', '100'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.uncheck('#ctnForm [name=pagata]');
