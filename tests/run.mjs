@@ -2435,6 +2435,7 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForFunction(() => /Costi delle case/.test(document.querySelector('.ctn-title').innerText) && document.querySelector('[data-ctn=newspesa]') && !document.querySelector('.ctn-hero'));
   await page.click('[data-ctn=pagina][data-id=""]');
   await page.waitForSelector('.ctn-title [data-ctn=pagina][data-id=costi]');
+  if (shotsDir) await page.screenshot({ path: shotsDir + '/contenitori-principale.png', fullPage: true });
   expect(/Costi delle case/.test(await ctnTxt(page)), 'manca il tasto dei costi delle case');
   await ctnDrop(page, 'luce.pdf', fakeLinesPdf(['BOLLETTA LUCE', 'Totale da pagare 45,60 EUR', 'Entro il 20/11/2026', 'Metodo pagamento: Addebito diretto SDD', 'Periodo di riferimento: dal 01/09/2026 al 31/10/2026',
     'Codice POD: IT001E12345678', 'Indirizzo di fornitura:', 'Via Finta 1, 00000 Mare', 'Consumo 120 kWh']));
@@ -2480,13 +2481,18 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForFunction(() => ctnSpeseFiltro.voce === 'tari' && /102,50/.test(document.querySelector('.fc-tiles').innerText));
   await page.click('[data-ctn=spfiltro]');
   await page.waitForFunction(() => !ctnSpeseFiltro.casa && !ctnSpeseFiltro.voce && /\(2\)/.test(document.querySelector('[data-ctn-det=spelenco] summary').innerText));
+  // tabella di ogni casa: gli ultimi 5 anni
+  const intest = await page.evaluate(() => [...document.querySelector('.ctn-anni.fatt-th').children].map(x => x.textContent).join('|'));
+  const y0 = new Date().getFullYear();
+  if (shotsDir) await page.locator('.ctn-sp-card').nth(1).screenshot({ path: shotsDir + '/spese-casa-anni.png' });
+  expect(intest.endsWith([0, 1, 2, 3, 4].map(i => y0 - i).join('|') + '|Ultima'), 'colonne degli anni: ' + intest);
   // clic su una voce: le spese che la compongono, con il loro PDF
   await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
   await page.waitForSelector('.ctn-spdett');
   const dett = await page.evaluate(() => ({ t: document.querySelector('.ctn-spdett').innerText, pdf: document.querySelectorAll('.ctn-spdett [data-ctn=pdfspesa]').length }));
   expect(/2026: una spesa, 45,60/.test(dett.t) && /45,60/.test(dett.t) && dett.pdf === 1 && /2025: (nessuna spesa|[^:\n]+ dal foglio Excel)/.test(dett.t), 'dettaglio della voce: ' + JSON.stringify(dett));
   if (shotsDir) await page.locator('.ctn-spdett').screenshot({ path: shotsDir + '/spese-voce-mesi.png' });
-  const mesi = await page.evaluate(() => [...document.querySelectorAll('.ctn-spdett .ctn-mesi')[0].children].map(d => d.className + ':' + d.querySelector('strong').textContent));
+  const mesi = await page.evaluate(() => [...document.querySelectorAll('.ctn-spdett .ctn-12m')[0].children].map(d => d.className + ':' + d.querySelector('strong').textContent));
   // la bolletta di 45,60 per settembre-ottobre: divisa sui due mesi; gli altri mesi passati vuoti (meno della meta' pieni: non segnati)
   expect(mesi[8] === 'pieno:22,43' && mesi[9] === 'pieno:23,17' && mesi[0] === ':—' && mesi[11] === (new Date().getMonth() === 11 ? ':—' : 'futuro:'), 'mesi della voce: ' + mesi.join(' '));
   await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
@@ -2494,7 +2500,7 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   // con la voce presente in quasi tutti i mesi, quello dimenticato si vede
   const buco = await page.evaluate(() => { const st = ctnState(); st.spese = ['01','02','03','05','06','07','08'].map((m, i) => ({ id: 'g' + i, casa: 'MARE', voce: 'GAS', importo: 10, data: `2026-${m}-15`, pagata: `2026-${m}-15`, dal: `2026-${m}-01`, al: `2026-${m}-10` }));
     const d = document.createElement('div'); ctnSpVoci.add('mare/gas'); d.innerHTML = ctnSpeseHtml(st, null); ctnSpVoci.delete('mare/gas');
-    return [...d.querySelectorAll('.ctn-spdett .ctn-mesi')[0].children].slice(0, 6).map(x => x.className).join(' '); });
+    return [...d.querySelectorAll('.ctn-spdett .ctn-12m')[0].children].slice(0, 6).map(x => x.className).join(' '); });
   expect(buco === 'pieno pieno pieno manca pieno pieno', 'mese dimenticato segnato: ' + buco);
   if (shotsDir) { await page.evaluate(() => { const st = ctnState(); st.spese = ['01','02','03','05','06','07','08'].map((m, i) => ({ id: 'g' + i, casa: 'MARE', voce: 'GAS', importo: 10 + i, data: `2026-${m}-15`, pagata: `2026-${m}-15`, dal: `2026-${m}-01`, al: `2026-${m}-10` }));
     ctnSpVoci.add('mare/gas'); const d = document.createElement('div'); d.id = 'provaMesi'; d.className = 'card'; d.innerHTML = ctnSpeseHtml(st, null); document.getElementById('ctnRoot').prepend(d); ctnSpVoci.delete('mare/gas'); });
