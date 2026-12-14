@@ -6875,6 +6875,20 @@ function ctnAbbina(st, oggi = todayISO()){
     const v = x.lordo ?? x.importo, c = usc.filter(y=>!usato.has(y.id) && Math.abs(-y.imp - v) <= Math.max(3, v * 0.02) && [y.d, y.v].some(t=>Math.abs(gg(t, x.pagata)) <= 2)).sort((a,b)=>Math.abs(-a.imp - v) - Math.abs(-b.imp - v))[0];
     if(c){ usato.add(c.id); sp2m.set(x.id, c); m2sp.set(c.id, [x]); }
   });
+  // poi per causale (richiesta dell'utente 2026-12-14, il mutuo): un giroconto o bonifico con il nome della voce nella
+  // causale ("MUTUO KREK") puo' pagare piu' rate (prima un giroconto ogni due mesi verso il conto da cui partiva il mutuo,
+  // ora un bonifico al mese): dal giorno 45 prima a 15 dopo, il piu' vicino, finche' l'importo basta (tolleranza come sopra)
+  const tras = mov.filter(y=>y.imp < 0 && !y.stornato && /^(GIRO|BONIFICO)/.test(y.tipo)).map(y=>({ y, t: ' '+normName((/NOTE:(.*)$/.exec(y.desc) || [, y.desc.split(' - ').slice(1).join(' ')])[1])+' ' }));
+  const resid = new Map();
+  spese.filter(x=>!sp2m.has(x.id)).forEach(x=>{
+    const v = x.lordo ?? x.importo, parole = ctnParole(x.voce).map(w=>' '+w+' ');
+    if(!parole.length) return;
+    const c = tras.filter(o=>(resid.has(o.y.id) || !usato.has(o.y.id)) && parole.some(w=>o.t.includes(w)))
+      .map(o=>({ y: o.y, g: gg(o.y.d, x.pagata), r: resid.has(o.y.id) ? resid.get(o.y.id) : -o.y.imp }))
+      .filter(o=>o.g >= -45 && o.g <= 15 && o.r >= v - Math.max(3, v * 0.02))
+      .sort((a, b)=>Math.abs(a.g) - Math.abs(b.g))[0];
+    if(c){ usato.add(c.y.id); resid.set(c.y.id, c.r - v); sp2m.set(x.id, c.y); m2sp.set(c.y.id, [...(m2sp.get(c.y.id) || []), x]); }
+  });
   // spese il cui pagamento e' stato poi restituito o stornato: forse da eliminare
   const annullate = new Map();
   spese.filter(x=>!sp2m.has(x.id)).forEach(x=>{ const v = Math.round((x.lordo ?? x.importo) * 100), y = mov.find(z=>z.stornato && Math.round(-z.imp * 100)===v && [z.d, z.v].some(t=>{ const g = gg(t, x.pagata); return g >= -5 && g <= 10; })); if(y) annullate.set(x.id, y); });

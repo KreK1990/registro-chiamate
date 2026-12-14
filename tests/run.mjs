@@ -2465,6 +2465,13 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         const st = base({ estratti: [{ conto: '1', dal: '2026-06-30', al: '2026-09-30', quadra: true, movimenti: [mv('2026-08-08', -9.99, 'ADDEBITO DIRETTO - CREDITOR ID. IBAN RICARICHE PROVA ID MANDATO X'), mv('2026-08-08', -42.21, 'ADDEBITO DIRETTO - CREDITOR ID. IBAN TELEFONI PROVA SPA ID MANDATO X')] }],
           spese: [['i', 'INTERNET', 32.22], ['t', 'TELEFONO', 9.99]].map(([id, voce, importo]) => ({ id, casa: 'MARE', voce, importo, data: '2026-08-08', pagata: '2026-08-08', fornitore: 'Telefoni Prova S.p.A.', nota: 'Fibra (parte di una fattura da 42,21 €)' })) });
         const ab = ctnAbbina(st); return ['i', 't'].map(k => ab.sp2m.get(k).imp).join(' ') + '|' + ctnMeseInNota('RETTA NOVEMBRE 2025 - FIGLIO A'); })(),
+      // il mutuo: prima un giroconto ogni due mesi con MUTUO nella causale, poi un bonifico al mese di un euro in meno della rata
+      mutuo: (() => { const mv = (d, imp, desc) => ({ d, v: d, imp, desc });
+        const st = base({ estratti: [{ conto: '1', dal: '2026-03-31', al: '2026-09-30', quadra: true, movimenti: [mv('2026-04-07', -400, 'GIROCONTO - GIROCONTO DA VOI DISPOSTO N. X A FAVORE DI MARIO PROVA IBAN BENEFICIARIO IT00X NOTE: MUTUO CASA'),
+          mv('2026-06-02', -100, 'GIROCONTO - GIROCONTO DA VOI DISPOSTO N. Y A FAVORE DI MARIO PROVA IBAN BENEFICIARIO IT00X NOTE: SPESA'), mv('2026-06-24', -200, 'GIROCONTO - GIROCONTO DA VOI DISPOSTO N. Z A FAVORE DI MARIO PROVA IBAN BENEFICIARIO IT00X NOTE: MUTUO CASA'),
+          mv('2026-08-12', -199, 'BONIFICO IN USCITA - BONIFICO DA VOI DISPOSTO N. W A FAVORE DI MARIO PROVA IBAN BENEFICIARIO IT00Y NOTE: MUTUO CASA')] }],
+          spese: [{ id: 'mu', casa: 'MARE', voce: 'MUTUO', importo: 200, data: '2026-04-14', pagata: '2026-04-14', ripeti: true }] });
+        const ab = ctnAbbina(st, '2026-09-20'); return ab.spese.map(x => x.pagata.slice(5, 7) + ':' + (ab.sp2m.has(x.id) ? -ab.sp2m.get(x.id).imp : '-')).join(' '); })(),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2498,6 +2505,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.estratto === 'USCITE ENTRATE 10,00 € +2.000,00 €|9999 2026-09-30 2026-12-31 9 true LUCE PROVA S P A|l1 l2 ra rb|GAS|-45 LUCE|2026-11-15 2026-11-15 -500|2026-10 654.54 327.27|-100|0', 'estratto conto: ' + r.estratto);
   expect(r.inter === '-25 TELEPASS', 'PayPal non e\' un fornitore di casa: ' + r.inter);
   expect(r.parti === '-42.21 -42.21|2025-11', 'parti di una fattura nel conto: ' + r.parti);
+  expect(r.mutuo === '04:400 05:400 06:200 07:- 08:199 09:-', 'mutuo pagato con giroconti e bonifici: ' + r.mutuo);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.anomOk === 0, 'bolletta segnata come giusta: ' + r.anomOk);
