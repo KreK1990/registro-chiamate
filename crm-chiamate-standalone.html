@@ -6573,10 +6573,10 @@ function ctnState(){
   return { imp: { ...CTN_DEF, noleggio: round2(fattCfg().auto * 1.22), ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
     casa: { anni: [], totali: {}, voci: [], modifiche: {}, ...(c.casa || {}) },
     mesi: of('mese'), scadenze: of('scadenza').sort((a,b)=>a.data.localeCompare(b.data)), uscite: of('uscita').sort((a,b)=>b.data.localeCompare(a.data)), movimenti: of('movimento').sort((a,b)=>b.data.localeCompare(a.data)),
-    spese: of('spesa').sort((a,b)=>(b.pagata || b.data).localeCompare(a.pagata || a.data)), regole: c.regole || {}, rimborsi: c.rimborsi || {}, saltati: c.saltati || [], ecIgnora: c.ecIgnora || [],
+    spese: of('spesa').sort((a,b)=>(b.pagata || b.data).localeCompare(a.pagata || a.data)), regole: c.regole || {}, rimborsi: c.rimborsi || {}, saltati: c.saltati || [], ecIgnora: c.ecIgnora || [], vaBene: c.vaBene || [],
     estratti: of('estratto').sort((a,b)=>a.al.localeCompare(b.al)) };
 }
-function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, incassi: s.incassi, regole: s.regole, rimborsi: s.rimborsi, saltati: s.saltati, ecIgnora: s.ecIgnora, ...patch }); }
+function ctnSaveCfg(patch){ const s = ctnState(); return ctnWrite('config', { tipo:'config', imp: s.imp, contenitori: s.contenitori, casa: s.casa, versato: s.versato, incassi: s.incassi, regole: s.regole, rimborsi: s.rimborsi, saltati: s.saltati, ecIgnora: s.ecIgnora, vaBene: s.vaBene, ...patch }); }
 
 // --- Calcoli (funzioni pure) ---
 const ctnIdx = d=>Number(d.slice(0,4)) * 12 + Number(d.slice(5,7));
@@ -6757,9 +6757,11 @@ function ctnForseStessa(a, b){
   return !((a.chiave || '')===(b.chiave || '') && giorni > 20);
 }
 // Possibili doppioni tra le spese registrate: id -> l'altra spesa.
-function ctnDoppioni(spese){
-  const out = new Map(), l = spese.filter(s=>!s.ripeti);
-  l.forEach((a, i)=>l.slice(i + 1).forEach(b=>{ if(ctnForseStessa(a, b)){ out.set(a.id, b); out.set(b.id, a); } }));
+// `vaBene`: le coppie che l'utente ha detto essere due spese vere ('d|id1|id2', id in ordine), non piu' segnalate.
+const ctnCoppia = (a, b)=>'d|'+[a.id, b.id].sort().join('|');
+function ctnDoppioni(spese, vaBene = []){
+  const out = new Map(), l = spese.filter(s=>!s.ripeti), no = new Set(vaBene);
+  l.forEach((a, i)=>l.slice(i + 1).forEach(b=>{ if(ctnForseStessa(a, b) && !no.has(ctnCoppia(a, b))){ out.set(a.id, b); out.set(b.id, a); } }));
   return out;
 }
 // Bollette che dovrebbero gia' essere arrivate: per ogni voce con almeno due spese (non ripetute), l'intervallo tipico
@@ -6956,12 +6958,12 @@ function ctnDaCaricare(st, oggi = todayISO()){
 // Bollette fuori misura (richiesta dell'utente 2026-12-14): spese degli ultimi 6 mesi che al mese costano almeno il 40% (e
 // 15 euro) in piu' delle spese della stessa casa e voce negli stessi mesi di un anno prima.
 function ctnAnomale(st, oggi = todayISO()){
-  const l = (st.spese || []).filter(s=>!s.ripeti && !s.copia && s.importo > 0), dal = ymAdd(oggi.slice(0,7), -6), out = [];
+  const l = (st.spese || []).filter(s=>!s.ripeti && !s.copia && s.importo > 0), dal = ymAdd(oggi.slice(0,7), -6), out = [], no = new Set(st.vaBene || []);
   const alMese = s=>s.importo / ctnMesiDi(s).length;
   l.filter(s=>ctnMesiDi(s)[0] >= dal).forEach(s=>{
     const mesi = ctnMesiDi(s), prima = new Set(mesi.map(m=>ymAdd(m, -12)));
     const prec = l.filter(x=>x.id!==s.id && ctnChiave(x)===ctnChiave(s) && ctnMesiDi(x).some(m=>prima.has(m)));
-    if(!prec.length) return;
+    if(!prec.length || no.has('a|'+s.id)) return;
     const ora = alMese(s), allora = prec.reduce((a, x)=>a + alMese(x), 0) / prec.length;
     if(allora > 0 && ora >= allora * 1.4 && (ora - allora) * mesi.length >= 15) out.push({ s, ora: round2(ora), allora: round2(allora), piu: Math.round((ora / allora - 1) * 100), mesi });
   });
@@ -7447,7 +7449,7 @@ function ctnView(){
   if(ctnEdit) ctnPagina = ctnEdit.kind==='spesa' ? 'costi' : '';
   if(ctnPagina==='costi') return ctnCostiView(st, q);
   const top = ctnEdit && ['fatt', 'f24', 'cont', 'mov'].includes(ctnEdit.kind), usc = ctnEdit && ctnEdit.kind==='usc', form = ctnFormHtml(st);
-  const banca = ctnBanca(st), avvisi = st.spese.filter(s=>!s.pagata).length + ctnAltreMancanti(st).length + ctnDoppioni(st.spese).size + ctnAnomale(st).length + (banca ? banca.daReg.length + banca.doppi.length + banca.rimborsi.length : 0);
+  const banca = ctnBanca(st), avvisi = st.spese.filter(s=>!s.pagata).length + ctnAltreMancanti(st).length + ctnDoppioni(st.spese, st.vaBene).size + ctnAnomale(st).length + (banca ? banca.daReg.length + banca.doppi.length + banca.rimborsi.length : 0);
   return `<div id="ctnRoot"><h2 class="ctn-title"><span class="ctn-title-t">Portafoglio</span>${ctnBtn('pagina', `Costi delle case${avvisi ? ` <span class="ctn-badge">${avvisi}</span>` : ''}`, 'costi', 'btn small ctn-pag-btn')}</h2>
     <div class="mail-drop" data-ctn-drop><span><strong>Trascina qui la fattura PDF</strong> o l'F24. Le bollette delle case vanno in Costi delle case.</span>${ctnBtn('file', 'Scegli il file')}${ctnBtn('hand', 'Scrivi la fattura a mano')}</div>
     ${ctnMsg ? `<div class="fc-note" style="margin:0 0 10px;font-size:13px;" role="status">${esc(ctnMsg)}</div>` : ''}
@@ -7696,8 +7698,8 @@ function ctnSpeseHtml(st, q){
   const tiles = `<div class="fc-tiles" style="margin-bottom:10px;">${tile(fmtEuro(tot), `spese del ${y}${y===cur ? ' finora' : ''}${fc.casa || fc.voce ? ', con i filtri' : ''}`)}${tile(fmtEuro(round2(tot / mesi)), 'al mese, in media')}
     ${gruppi.map(g=>{ const c = ctnCasaDi(st, g); return tile(fmtEuro(somma(di(anno, g))), esc(ctnNomeCasa(st, g))+(c && q ? `<br>nel contenitore ${fmtEuro(round2(q.saldi[c.id] || 0))}` : '')); }).join('')}</div>`;
   const manca = ctnAltreMancanti(st).filter(ok).map(m=>`<div class="fatt-warn">Manca ${esc(m.voce)} di ${esc(soloNome(m.casa))}: l'ultima è del ${fmtDate(m.ultima.al || m.ultima.data)}, di solito ${m.ogni===1 ? 'ogni mese' : `ogni ${m.ogni} mesi`}.</div>`).join('');
-  const doppi = ctnDoppioni(st.spese), nDoppi = st.spese.filter(s=>doppi.has(s.id) && ok(s)).length;
-  const avvisoDoppi = nDoppi ? `<div class="fatt-warn">${nDoppi} spese sembrano contate due volte (stessa casa, voce e importo, a pochi mesi di distanza, per esempio un avviso e l'F24 con cui l'hai pagato): sono segnate con "doppione?" nell'elenco. Elimina quella in più.</div>` : '';
+  const doppi = ctnDoppioni(st.spese, st.vaBene), nDoppi = st.spese.filter(s=>doppi.has(s.id) && ok(s)).length;
+  const avvisoDoppi = nDoppi ? `<div class="fatt-warn">${nDoppi} spese sembrano contate due volte (stessa casa, voce e importo, a pochi mesi di distanza, per esempio un avviso e l'F24 con cui l'hai pagato): sono segnate con "doppione?" nell'elenco. Elimina quella in più, o premi "non è un doppione" se sono due spese vere.</div>` : '';
   const aperte = st.spese.filter(s=>!s.pagata && ok(s)).sort((a,b)=>a.data.localeCompare(b.data));
   const daPagare = aperte.length ? `<div style="margin:8px 0;"><strong style="font-size:13px;">Da pagare</strong>${aperte.map(s=>`<div class="fatt-order"><span class="${s.data < oggi ? 'pdf-warn' : ''}">entro il ${fmtDate(s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.nota ? ' · '+esc(s.nota) : ''}${doppi.has(s.id) ? ` · <strong>forse già pagata il ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</strong>` : ''}</span><span>${fmtEuro(s.importo)} ${ctnLink('payspesa', 'segna pagata', s.id)} ${ctnLink('editspesa', 'modifica', s.id)}</span></div>`).join('')}</div>` : '';
   // per voce: anno scelto, anno prima (registrato o dal foglio) e ultima spesa
@@ -7741,11 +7743,11 @@ function ctnSpeseHtml(st, q){
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
     return `<div class="ctn-prev" style="${col}"><span>${monthLabel(ym)}</span>${gruppi.map(g=>`<span>${di(l, g).length ? fmtEuro(somma(di(l, g))) : '—'}</span>`).join('')}<strong>${l.length ? fmtEuro(somma(l)) : '—'}</strong></div>`; }).join('');
-  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${(()=>{ const [a, b] = ctnMesiRif(s.dal, s.al); return s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7)) ? (a===b ? monthLabel(a) : `${monthLabel(a)} – ${monthLabel(b)}`) : `${fmtDate(s.dal)}–${fmtDate(s.al)}`; })()}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}${(()=>{ const n = ctnMeseInNota(s.nota), r = s.dal && s.al ? ctnMesiRif(s.dal, s.al)[0] : ''; return n && r && n!==r ? ` · <span class="pdf-warn">mese di riferimento ${monthLabel(r)}, nella causale ${monthLabel(n)}</span>` : ''; })()}${ab.sp2m.has(s.id) ? ` · <span class="ctn-banca">✓ nel conto il ${fmtDate(ab.sp2m.get(s.id).d)}</span>` : ab.primo && ctnPagata(s) && ab.coperto(s.pagata) ? ' · <span class="pdf-warn">non trovata nel conto</span>' : ''}</span>
+  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${(()=>{ const [a, b] = ctnMesiRif(s.dal, s.al); return s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7)) ? (a===b ? monthLabel(a) : `${monthLabel(a)} – ${monthLabel(b)}`) : `${fmtDate(s.dal)}–${fmtDate(s.al)}`; })()}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span> ${ctnLink('vabene', 'non è un doppione', ctnCoppia(s, doppi.get(s.id)))}` : ''}${(()=>{ const n = ctnMeseInNota(s.nota), r = s.dal && s.al ? ctnMesiRif(s.dal, s.al)[0] : ''; return n && r && n!==r ? ` · <span class="pdf-warn">mese di riferimento ${monthLabel(r)}, nella causale ${monthLabel(n)}</span>` : ''; })()}${ab.sp2m.has(s.id) ? ` · <span class="ctn-banca">✓ nel conto il ${fmtDate(ab.sp2m.get(s.id).d)}</span>` : ab.primo && ctnPagata(s) && ab.coperto(s.pagata) ? ' · <span class="pdf-warn">non trovata nel conto</span>' : ''}</span>
     <span>${fmtEuro(s.intero ?? s.importo)}${s.rimb ? `<small style="display:block;color:var(--muted);">${fmtEuro(s.lordo)} − ${fmtEuro(s.rimb)} di rimborso</small>` : ''}${s.mesiN > 1 ? `<small style="display:block;color:var(--muted);">su ${s.mesiN} mesi${s.nelAnno!=null && Math.abs(s.nelAnno - s.intero) > 0.005 ? `, ${fmtEuro(s.nelAnno)} nel ${ya}` : ''}</small>` : ''} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
   // una scheda per parte: riepilogo e avvisi, una per casa (voci da aprire), mese per mese, elenco
   const perCasa = gruppi.map(voci).filter(Boolean);
-  const anomale = ctnAnomale(st).filter(x=>ok(x.s)).map(x=>`<div class="fatt-warn">${esc(x.s.voce)} di ${esc(soloNome(x.s.casa))}, ${x.mesi.length > 1 ? `${monthLabel(x.mesi[0])} – ${monthLabel(x.mesi[x.mesi.length - 1])}` : monthLabel(x.mesi[0])}: ${fmtEuro(x.ora)} al mese, il ${x.piu}% in più di un anno prima (${fmtEuro(x.allora)} al mese). Controlla la bolletta ${ctnLink('editspesa', 'apri', x.s.id)}</div>`).join('');
+  const anomale = ctnAnomale(st).filter(x=>ok(x.s)).map(x=>`<div class="fatt-warn">${esc(x.s.voce)} di ${esc(soloNome(x.s.casa))}, ${x.mesi.length > 1 ? `${monthLabel(x.mesi[0])} – ${monthLabel(x.mesi[x.mesi.length - 1])}` : monthLabel(x.mesi[0])}: ${fmtEuro(x.ora)} al mese, il ${x.piu}% in più di un anno prima (${fmtEuro(x.allora)} al mese). Controlla la bolletta ${ctnLink('editspesa', 'apri', x.s.id)} · ${ctnLink('vabene', 'è giusto così', 'a|'+x.s.id)}</div>`).join('');
   return `<div class="card ctn-sp-card">${head}${filtri}${tiles}${avvisoDoppi}${manca}${anomale}${daPagare}</div>
     ${perCasa.map(h=>`<div class="card ctn-sp-card">${h}</div>`).join('') || '<div class="card ctn-sp-card"><div class="empty" style="padding:4px 0;">Nessuna spesa con questi filtri.</div></div>'}
     <div class="fc-note" style="margin:-6px 0 14px;">Clicca una voce per vedere le spese che la compongono, con i loro PDF. Le bollette con un periodo contano nei mesi del periodo, divise in proporzione ai giorni; le altre spese nel mese in cui sono pagate. ${st.casa.voci.length ? `* dal foglio Excel. ` : ''}Le spese pagate da quando usi i contenitori escono dal contenitore della casa.</div>
@@ -8003,6 +8005,7 @@ const ctnAct = {
     ctnEdit = { kind:'spesa', f: { casa: r.come ? r.come.casa : '', voce: r.come ? r.come.voce : '', importo: -x.imp, data: x.d, pagata: x.d, fornitore: x.chi==='F24' ? '' : x.chi, nota: n.slice(0, 80), avvisi: ['Dal conto in banca: controlla casa, voce e mese di riferimento. Se hai il PDF della bolletta, premi Annulla e trascinalo qui sopra.'] } };
   },
   ectutti: k=>{ if(ctnBancaTutti.has(k)) ctnBancaTutti.delete(k); else ctnBancaTutti.add(k); },
+  vabene: async k=>{ const st = ctnState(); await ctnSaveCfg({ vaBene: [...new Set([...st.vaBene, k])] }); ctnMsg = 'Fatto, non te lo segnalo più.'; },
   ecign: async id=>{ const st = ctnState(); await ctnSaveCfg({ ecIgnora: [...new Set([...st.ecIgnora, id])] }); ctnMsg = 'Fatto, non te lo segnalo più.'; },
   esporta: async y=>{ try{ await ctnEsporta(ctnState(), y); }catch(e){ ctnMsg = 'Impossibile creare il file Excel: '+(e.message || e); renderMain(); } return true; },
   pdfspesa: async k=>{

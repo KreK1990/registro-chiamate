@@ -2437,6 +2437,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         const st = base({ spese: sp }), l = x => x.map(y => `${y.voce} ${y.mese} ${y.mancano}/${y.quante} ${y.atteso}${y.arriva ? ' arriva' : ''}`).join(', ');
         return l(ctnDaCaricare(st, '2026-12-14')) + '|' + l(ctnDaCaricare({ ...st, saltati: ['mare/asilo|2026-08', 'mare/luce|2026-10'] }, '2026-12-14'));
       })(),
+      anomOk: ctnAnomale(base({ vaBene: ['a|x2'], spese: [['x1', 60, '2025-11'], ['x2', 90, '2026-11']].map(([id, importo, m]) => ({ id, casa: 'MARE', voce: 'GAS', importo, dal: m + '-01', al: ctnFineMese(m), data: ymAdd(m, 1) + '-10', pagata: ymAdd(m, 1) + '-10' })) }), '2026-12-14').length,
       anom: ctnAnomale(base({ spese: [['x1', 'GAS', 60, '2025-11-01', '2025-11-30'], ['x2', 'GAS', 90, '2026-11-01', '2026-11-30'], ['x3', 'LUCE', 40, '2025-10-01', '2025-11-30'], ['x4', 'LUCE', 50, '2026-10-01', '2026-11-30']]
         .map(([id, voce, importo, dal, al]) => ({ id, casa: 'MARE', voce, importo, dal, al, data: ymAdd(al.slice(0, 7), 1) + '-10', pagata: ymAdd(al.slice(0, 7), 1) + '-10' })) }), '2026-12-14').map(x => `${x.s.voce} ${x.ora} ${x.allora} ${x.piu}`).join('|'),
       // previsione: la luce di un anno prima per ogni mese (dicembre gia' pagata), il gas da pagare a gennaio
@@ -2470,7 +2471,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       doppi: (() => { const av = { id: 'av', casa: 'MARE', voce: 'TARI', importo: 95.6, data: '2024-12-05', pagata: '2026-12-13', chiave: '' }, f24 = { id: 'f', casa: 'MARE', voce: 'TARI', importo: 96, data: '2025-04-17', pagata: '2025-04-17', chiave: 'comune:Z999' };
         const l1 = { id: 'l1', casa: 'MARE', voce: 'LUCE', importo: 60, data: '2026-10-01', pagata: '2026-10-01', dal: '2026-09-01', al: '2026-09-30', chiave: 'pod:X' }, l2 = { ...l1, id: 'l2', importo: 61, data: '2026-11-01', pagata: '2026-11-01', dal: '2026-10-01', al: '2026-10-31' };
         const t1 = { id: 't1', casa: 'MARE', voce: 'TELEFONO', importo: 29.9, data: '2026-10-05', pagata: '2026-10-05', chiave: 'cliente:1' }, t2 = { ...t1, id: 't2', data: '2026-11-05', pagata: '2026-11-05' };
-        return [...ctnDoppioni([av, f24, l1, l2, t1, t2]).keys()].sort().join(' ') + '|' + ctnDataDaNome('2021_12_07_ENI_GAS.pdf'); })(),
+        return [...ctnDoppioni([av, f24, l1, l2, t1, t2]).keys()].sort().join(' ') + '|' + ctnDataDaNome('2021_12_07_ENI_GAS.pdf') + '|' + ctnDoppioni([av, f24], [ctnCoppia(f24, av)]).size; })(),
       indovina: [ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).casa, ctnIndovina(regola, { chiave: 'pod:X', voce: '' }).voce, ctnIndovina(base(), { luogo: 'Indirizzo di fornitura: Via Finta 1, Mare', testo: 'x\nMare', voce: 'luce' }).voce, ctnIndovina(base(), { testo: 'niente', voce: 'GAS' }).casa].join('|'),
     };
   }, EC_RIGHE);
@@ -2499,7 +2500,8 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.parti === '-42.21 -42.21|2025-11', 'parti di una fattura nel conto: ' + r.parti);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
-  expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
+  expect(r.anomOk === 0, 'bolletta segnata come giusta: ' + r.anomOk);
+  expect(r.doppi === 'av f|2021-12-07|0', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
 });
 
 await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che completa l\'avviso, doppioni', async () => {
@@ -2631,6 +2633,12 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.click('[data-ctn=ecign]');
   await page.waitForFunction(() => ctnState().ecIgnora.length === 1 && !/Addebiti di casa non registrati/.test(document.getElementById('ctnRoot').innerText));
   await page.evaluate(async () => { for (const id of ['h_b1', 'h_b2', 'ec_9999_2026-12-31']) await ctnDel(id); await ctnSaveCfg({ ecIgnora: [] }); });
+  // "non e' un doppione": l'avviso sparisce e resta sparito
+  await page.evaluate(async () => { for (const [id, d, chiave] of [['h_v1', '2026-06-10', ''], ['h_v2', '2026-09-10', 'comune:Z999']]) await ctnWrite(id, { tipo: 'spesa', casa: 'LAGO', voce: 'TARI', importo: 80, data: d, pagata: d, chiave }); });
+  await page.waitForFunction(() => ctnDoppioni(ctnState().spese).size === 2 && /2 spese sembrano contate due volte/.test(document.getElementById('ctnRoot').innerText), null, { timeout: 5000 }).catch(async () => { throw new Error('doppione non segnalato: ' + await page.evaluate(() => [...ctnDoppioni(ctnState().spese).keys()].join(' '))); });
+  await page.evaluate(() => document.querySelector('[data-ctn=vabene]').click());   // il link e' nell'elenco chiuso
+  await page.waitForFunction(() => ctnState().vaBene.length === 1 && !/contate due volte|doppione\?/.test(document.getElementById('ctnRoot').innerText));
+  await page.evaluate(async () => { for (const id of ['h_v1', 'h_v2']) await ctnDel(id); await ctnSaveCfg({ vaBene: [] }); });
   // un avviso gia' pagato non si riaggiunge
   await page.click('[data-ctn=newspesa]');
   await page.fill('#ctnForm [name=casa]', 'LAGO'); await page.fill('#ctnForm [name=voce]', 'TARI'); await page.fill('#ctnForm [name=importo]', '100'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.uncheck('#ctnForm [name=pagata]');
