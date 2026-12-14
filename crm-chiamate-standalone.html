@@ -6807,6 +6807,11 @@ function ctnChi(desc){
   if((m = /PRESSO\s+(.+?)\s+-/.exec(desc))) return m[1];
   return desc.split(' - ')[0];
 }
+// Mese scritto nella causale di un bonifico ("RETTA NOVEMBRE 2025"): 'AAAA-MM' o ''.
+function ctnMeseInNota(t){
+  const m = new RegExp(`\\b(${MONTHS_LONG.join('|')})\\s+(\\d{4})\\b`, 'i').exec(t || '');
+  return m ? `${m[2]}-${String(MONTHS_LONG.indexOf(m[1].toLowerCase()) + 1).padStart(2, '0')}` : '';
+}
 // Stesso nome? Una parola di almeno 4 lettere in comune tra fornitore (o voce) della spesa e controparte del movimento.
 const CTN_PAROLE_VUOTE = new Set(['italia', 'energia', 'servizi', 'servizio', 'societa', 'europe', 'gruppo', 'spese']);
 const ctnParole = t=>normName(t).split(/\s+/).filter(w=>w.length >= 4 && !CTN_PAROLE_VUOTE.has(w));
@@ -6841,7 +6846,11 @@ function ctnAbbina(st, oggi = todayISO()){
   const gg = (a, b)=>(new Date(a) - new Date(b)) / 864e5;
   const cerca = (cent, d, s)=>(per.get(cent) || []).filter(x=>!usato.has(x.id)).map(x=>({ x, nome: s && ctnSimile(s.fornitore || s.voce || '', x.chi) ? 0 : 1, dist: Math.min(...[x.d, x.v].map(t=>{ const g = gg(t, d); return g >= -5 && g <= 10 ? Math.abs(g) : 99; })) })).filter(c=>c.dist < 99).sort((a,b)=>a.nome - b.nome || a.dist - b.dist)[0];
   const spese = ctnSpese(st, oggi).filter(x=>ctnPagata(x, oggi) && coperto(x.pagata)).sort((a,b)=>a.pagata.localeCompare(b.pagata));
-  spese.forEach(x=>{ const c = cerca(Math.round((x.lordo ?? x.importo) * 100), x.pagata, x); if(c){ usato.add(c.x.id); sp2m.set(x.id, c.x); m2sp.set(c.x.id, [x]); } });
+  // prima le parti di una stessa fattura (es. TIM divisa tra internet, telefono e TV): un solo addebito per il totale
+  const parti = new Map();
+  spese.forEach(x=>{ const m = /parte di una fattura da ([\d.]+,\d{2})/.exec(x.nota || ''); if(m){ const k = x.pagata+'|'+m[1]; parti.set(k, [...(parti.get(k) || []), x]); } });
+  parti.forEach((l, k)=>{ const c = cerca(Math.round(parseEuro(k.split('|')[1]) * 100), l[0].pagata, l[0]); if(c){ usato.add(c.x.id); l.forEach(x=>sp2m.set(x.id, c.x)); m2sp.set(c.x.id, l); } });
+  spese.filter(x=>!sp2m.has(x.id)).forEach(x=>{ const c = cerca(Math.round((x.lordo ?? x.importo) * 100), x.pagata, x); if(c){ usato.add(c.x.id); sp2m.set(x.id, c.x); m2sp.set(c.x.id, [x]); } });
   const resto = new Map(); spese.filter(x=>!sp2m.has(x.id) && !x.copia).forEach(x=>resto.set(x.pagata, [...(resto.get(x.pagata) || []), x]));
   resto.forEach((l, d)=>{ if(l.length < 2) return; const c = cerca(Math.round(l.reduce((a, x)=>a + (x.lordo ?? x.importo), 0) * 100), d); if(c){ usato.add(c.x.id); l.forEach(x=>sp2m.set(x.id, c.x)); m2sp.set(c.x.id, l); } });
   // poi una piccola differenza (es. la commissione del pagoPA, a parte nel conto): al massimo 3 euro o il 2%, entro 2 giorni
@@ -7718,7 +7727,7 @@ function ctnSpeseHtml(st, q){
   const col = `grid-template-columns:minmax(0,1.2fr) repeat(${gruppi.length + 1},minmax(0,1fr));`;
   const perMese = Array.from({ length: mesi }, (_, i)=>`${y}-${String(mesi - i).padStart(2,'0')}`).map(ym=>{ const l = anno.filter(s=>s.mese===ym);
     return `<div class="ctn-prev" style="${col}"><span>${monthLabel(ym)}</span>${gruppi.map(g=>`<span>${di(l, g).length ? fmtEuro(somma(di(l, g))) : '—'}</span>`).join('')}<strong>${l.length ? fmtEuro(somma(l)) : '—'}</strong></div>`; }).join('');
-  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${(()=>{ const [a, b] = ctnMesiRif(s.dal, s.al); return s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7)) ? (a===b ? monthLabel(a) : `${monthLabel(a)} – ${monthLabel(b)}`) : `${fmtDate(s.dal)}–${fmtDate(s.al)}`; })()}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}${ab.sp2m.has(s.id) ? ` · <span class="ctn-banca">✓ nel conto il ${fmtDate(ab.sp2m.get(s.id).d)}</span>` : ab.primo && ctnPagata(s) && ab.coperto(s.pagata) ? ' · <span class="pdf-warn">non trovata nel conto</span>' : ''}</span>
+  const riga = (s, ya = y)=>`<div class="fatt-order"><span>${fmtDate(s.pagata || s.data)} · ${esc(soloNome(s.casa))} · ${esc(s.voce)}${s.fornitore ? ' · '+esc(s.fornitore) : ''}${s.dal && s.al ? ` · ${(()=>{ const [a, b] = ctnMesiRif(s.dal, s.al); return s.dal.endsWith('-01') && s.al===ctnFineMese(s.al.slice(0,7)) ? (a===b ? monthLabel(a) : `${monthLabel(a)} – ${monthLabel(b)}`) : `${fmtDate(s.dal)}–${fmtDate(s.al)}`; })()}` : ''}${s.nota ? ' · '+esc(s.nota) : ''}${s.copia || s.ripeti ? ' · ogni mese' : !s.pagata ? ' · <span class="pdf-warn">da pagare</span>' : s.pagata > oggi ? ' · addebito il '+fmtDate(s.pagata) : ''}${doppi.has(s.id) ? ` · <span class="pdf-warn">doppione? come quella del ${fmtDate(doppi.get(s.id).pagata || doppi.get(s.id).data)}</span>` : ''}${(()=>{ const n = ctnMeseInNota(s.nota), r = s.dal && s.al ? ctnMesiRif(s.dal, s.al)[0] : ''; return n && r && n!==r ? ` · <span class="pdf-warn">mese di riferimento ${monthLabel(r)}, nella causale ${monthLabel(n)}</span>` : ''; })()}${ab.sp2m.has(s.id) ? ` · <span class="ctn-banca">✓ nel conto il ${fmtDate(ab.sp2m.get(s.id).d)}</span>` : ab.primo && ctnPagata(s) && ab.coperto(s.pagata) ? ' · <span class="pdf-warn">non trovata nel conto</span>' : ''}</span>
     <span>${fmtEuro(s.intero ?? s.importo)}${s.rimb ? `<small style="display:block;color:var(--muted);">${fmtEuro(s.lordo)} − ${fmtEuro(s.rimb)} di rimborso</small>` : ''}${s.mesiN > 1 ? `<small style="display:block;color:var(--muted);">su ${s.mesiN} mesi${s.nelAnno!=null && Math.abs(s.nelAnno - s.intero) > 0.005 ? `, ${fmtEuro(s.nelAnno)} nel ${ya}` : ''}</small>` : ''} ${(s.pdf || []).map((p, i)=>ctnLink('pdfspesa', 'PDF', s.id+'|'+i)).join(' ')} ${ctnLink('editspesa', 'modifica', s.id.split('@')[0])}</span></div>`;
   // una scheda per parte: riepilogo e avvisi, una per casa (voci da aprire), mese per mese, elenco
   const perCasa = gruppi.map(voci).filter(Boolean);

@@ -2461,6 +2461,11 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         const st = base({ estratti: [{ conto: '1', dal: '2026-09-30', al: '2026-12-31', quadra: true, movimenti: [sdd('2026-11-20', -47.79, 'PAYPAL EUROPE S.A.R.L. ET CIE S.C.A'), sdd('2026-12-01', -10, 'PAYPAL EUROPE S.A.R.L. ET CIE S.C.A'), sdd('2026-11-05', -20, 'TELEPASS SPA'), sdd('2026-12-05', -25, 'TELEPASS SPA')] }],
           spese: [{ id: 't1', casa: 'MARE', voce: 'TELEPASS', importo: 47.79, data: '2026-11-20', pagata: '2026-11-20', fornitore: 'Telepass S.p.A.' }, { id: 't2', casa: 'MARE', voce: 'TELEPASS', importo: 20, data: '2026-11-05', pagata: '2026-11-05', fornitore: 'Telepass S.p.A.' }] });
         return ctnBanca(st).daReg.map(r => r.x.imp + ' ' + r.come.voce).join(' '); })(),
+      // le parti di una fattura divisa si abbinano insieme al loro addebito, anche se c'e' un altro movimento con l'importo di una parte
+      parti: (() => { const mv = (d, imp, desc) => ({ d, v: d, imp, desc });
+        const st = base({ estratti: [{ conto: '1', dal: '2026-06-30', al: '2026-09-30', quadra: true, movimenti: [mv('2026-08-08', -9.99, 'ADDEBITO DIRETTO - CREDITOR ID. IBAN RICARICHE PROVA ID MANDATO X'), mv('2026-08-08', -42.21, 'ADDEBITO DIRETTO - CREDITOR ID. IBAN TELEFONI PROVA SPA ID MANDATO X')] }],
+          spese: [['i', 'INTERNET', 32.22], ['t', 'TELEFONO', 9.99]].map(([id, voce, importo]) => ({ id, casa: 'MARE', voce, importo, data: '2026-08-08', pagata: '2026-08-08', fornitore: 'Telefoni Prova S.p.A.', nota: 'Fibra (parte di una fattura da 42,21 €)' })) });
+        const ab = ctnAbbina(st); return ['i', 't'].map(k => ab.sp2m.get(k).imp).join(' ') + '|' + ctnMeseInNota('RETTA NOVEMBRE 2025 - FIGLIO A'); })(),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2493,6 +2498,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.cassa === '0 140 40', 'spese attese nella previsione: ' + r.cassa);
   expect(r.estratto === 'USCITE ENTRATE 10,00 € +2.000,00 €|9999 2026-09-30 2026-12-31 9 true LUCE PROVA S P A|l1 l2 ra rb|GAS|-45 LUCE|2026-11-15 2026-11-15 -500|2026-10 654.54 327.27|-100', 'estratto conto: ' + r.estratto);
   expect(r.inter === '-25 TELEPASS', 'PayPal non e\' un fornitore di casa: ' + r.inter);
+  expect(r.parti === '-42.21 -42.21|2025-11', 'parti di una fattura nel conto: ' + r.parti);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
