@@ -2415,6 +2415,21 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
         const sbagliata = l.map(x => x.replace('14,99', '14,99').replace('F.C.I. 5,00', 'F.C.I. 6,00'));
         return [ctnDividiTelefonia(l, b).map(x => x.voce + ' ' + x.importo).join(', '), ctnDividiTelefonia(solo, ctnParseBolletta(solo, 's.pdf')).map(x => x.voce + ' ' + x.importo).join(', '), ctnDividiTelefonia(sbagliata, ctnParseBolletta(sbagliata, 'x.pdf'))].join('|'); })(),
       mobile: (b => b.voce + ' ' + b.importo)(ctnParseBolletta(['Fattura n. 1 del 05/11/2026', 'Il tuo piano mobile: Giga illimitati e minuti', 'SIM 3000000000', 'Totale da pagare 12,99 €', 'Scadenza 20/11/2026'], 'm.pdf')),
+      // promemoria: luce pagata l'8 del mese dopo, ottobre manca; due rette al mese, agosto manca, di novembre ce n'e' una sola
+      prom: (() => {
+        const sp = [];
+        ['2026-06', '2026-07', '2026-08', '2026-09', '2026-11'].forEach((m, i) => sp.push({ id: 'l' + i, casa: 'MARE', voce: 'LUCE', importo: 40, dal: m + '-01', al: ctnFineMese(m), data: ymAdd(m, 1) + '-08', pagata: ymAdd(m, 1) + '-08', fornitore: 'Prova Spa' }));
+        ['2026-06', '2026-07', '2026-09', '2026-10'].forEach((m, i) => ['A', 'B'].forEach(f => sp.push({ id: 'a' + i + f, casa: 'MARE', voce: 'ASILO', importo: 535, dal: m + '-01', al: ctnFineMese(m), data: ymAdd(m, 1) + '-20', pagata: ymAdd(m, 1) + '-20', nota: 'FIGLIO ' + f })));
+        sp.push({ id: 'a9', casa: 'MARE', voce: 'ASILO', importo: 535, dal: '2026-11-01', al: '2026-11-30', data: '2026-12-10', pagata: '2026-12-10' });
+        const st = base({ spese: sp }), l = x => x.map(y => `${y.voce} ${y.mese} ${y.mancano}/${y.quante} ${y.atteso}${y.arriva ? ' arriva' : ''}`).join(', ');
+        return l(ctnDaCaricare(st, '2026-12-14')) + '|' + l(ctnDaCaricare({ ...st, saltati: ['mare/asilo|2026-08', 'mare/luce|2026-10'] }, '2026-12-14'));
+      })(),
+      anom: ctnAnomale(base({ spese: [['x1', 'GAS', 60, '2025-11-01', '2025-11-30'], ['x2', 'GAS', 90, '2026-11-01', '2026-11-30'], ['x3', 'LUCE', 40, '2025-10-01', '2025-11-30'], ['x4', 'LUCE', 50, '2026-10-01', '2026-11-30']]
+        .map(([id, voce, importo, dal, al]) => ({ id, casa: 'MARE', voce, importo, dal, al, data: ymAdd(al.slice(0, 7), 1) + '-10', pagata: ymAdd(al.slice(0, 7), 1) + '-10' })) }), '2026-12-14').map(x => `${x.s.voce} ${x.ora} ${x.allora} ${x.piu}`).join('|'),
+      // previsione: la luce di un anno prima per ogni mese (dicembre gia' pagata), il gas da pagare a gennaio
+      cassa: (() => { const sp = []; for (let m = '2025-12'; m <= '2026-12'; m = ymAdd(m, 1)) sp.push({ id: 'p' + m, casa: 'MARE', voce: 'LUCE', importo: 40, data: m + '-08', pagata: m + '-08' });
+        sp.push({ id: 'g', casa: 'MARE', voce: 'GAS', importo: 100, data: '2027-01-15', pagata: '' });
+        return ctnCassa(base({ spese: sp }), '2026-12-14').slice(0, 3).map(m => m.r['casa-mare'].esce).join(' '); })(),
       enel: (() => { const b = ctnParseBolletta(['Prova Luce e Gas - Mercato Libero', 'GAS', 'Periodo DIC. 2025 - GEN. 2026 - spesa per il GAS NATURALE', 'Bolletta sintetica riferita alla fattura elettronica n. 1 del 23/02/2026', 'Quanto pago per questa bolletta?', '350,50 €',
           'Quando Scade? 16/03/2026', 'Metodo di pagamento addebito automatico su C/C', 'Per Posta: scrivendo ad Prova', 'Energia S.p.A. - Casella Postale 1', 'PDR:', '00000000000001', 'Se ci comunichi l\'autolettura dal 13.03.2026 al 16.03.2026', 'Valori applicati nel periodo 01/12/2025 - 31/12/2025',
           'TOTALE DA PAGARE 350,50 €', 'Prova Energia S.p.A. – Società con unico socio'], 'x.pdf'); return [b.importo, b.pagata, b.dal, b.al, b.fornitore].join('|'); })(),
@@ -2442,6 +2457,9 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.mesiRif === '2025-12 2026-01|2026-11 2026-11|2021-09 2021-09|2020-12 2021-01|2026-07 2026-07', 'mese di riferimento dal periodo e da "Fattura Luglio 2026": ' + r.mesiRif);
   expect(r.mobile === 'TELEFONO 12.99', 'bolletta di solo telefono mobile: ' + r.mobile);
   expect(r.tim === 'INTERNET 28.8, TELEFONO 14.99, TV 7.23|INTERNET 30.8|', 'fattura del telefono divisa per servizio: ' + r.tim);
+  expect(r.prom === 'ASILO 2026-08 2/2 2026-09-20, LUCE 2026-10 1/1 2026-11-08, ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva|ASILO 2026-11 1/2 2026-12-20 arriva, LUCE 2026-12 1/1 2027-01-08 arriva, ASILO 2026-12 2/2 2027-01-20 arriva', 'da caricare: ' + r.prom);
+  expect(r.anom === 'GAS 90 60 50', 'bollette fuori misura: ' + r.anom);
+  expect(r.cassa === '0 140 40', 'spese attese nella previsione: ' + r.cassa);
   expect(r.enel === '350.5|2026-03-16|2025-12-01|2026-01-31|Prova Energia S.p.A.', 'bolletta con periodo a mesi e "Quando scade?": ' + r.enel);
   expect(r.indovina === 'MARE|LUCE|LUCE|', 'casa e voce proposte: ' + r.indovina);
   expect(r.doppi === 'av f|2021-12-07', 'doppioni (avviso e F24, non bollette mensili) e data dal nome: ' + r.doppi);
@@ -2533,6 +2551,34 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   const tim = await page.evaluate(() => ctnState().spese.filter(x => x.casa === 'LAGO' && x.voce !== 'TARI').map(x => x.voce + ':' + (x.pdf || []).length).sort().join(' '));
   expect(tim === 'INTERNET:1 TELEFONO:1 TV:1', 'tre spese con il PDF: ' + tim);
   await page.evaluate(async () => { for (const x of ctnState().spese.filter(x => x.casa === 'LAGO' && x.voce !== 'TARI')) await ctnDel(x.id); });
+  // promemoria "Da caricare": acqua di LAGO pagata ogni mese, manca il mese scorso. "carica" compila il modulo, c'e' in
+  // Oggi -> Da fare, "non c'e'" lo toglie; il riepilogo dell'anno si scarica in Excel
+  const meseScorso = await page.evaluate(async () => { const ora = todayISO().slice(0, 7);
+    for (const n of [5, 4, 3, 2]) { const m = ymAdd(ora, -n); await ctnWrite('h_pr' + n, { tipo: 'spesa', casa: 'LAGO', voce: 'ACQUA', importo: 20, data: ymAdd(m, 1) + '-01', pagata: ymAdd(m, 1) + '-01', dal: m + '-01', al: ctnFineMese(m), fornitore: 'Acque Prova' }); }
+    return ymAdd(ora, -1); });
+  await page.waitForFunction(() => /ACQUA di Lago/i.test(document.querySelector('.ctn-prom')?.innerText || ''));
+  await page.click('.ctn-prom [data-ctn=caricamese]');
+  await page.waitForSelector('#ctnForm [name=meseDa]');
+  const pre = await page.evaluate(() => ['casa', 'voce', 'meseDa', 'fornitore'].map(n => document.querySelector(`#ctnForm [name=${n}]`).value).join('|'));
+  expect(pre === `LAGO|ACQUA|${meseScorso}|Acque Prova`, 'modulo compilato dal promemoria: ' + pre);
+  await page.click('[data-ctn=cancel]');
+  await page.evaluate(() => { view = 'agenda'; renderMain(); });
+  await page.waitForSelector('[data-todo-ctn]');
+  expect(/Portafoglio: spese da caricare \(1\)[\s\S]*ACQUA di Lago/i.test(await page.innerText('#main')), 'promemoria in Oggi');
+  await page.click('[data-todo-ctn]');
+  await page.waitForSelector('.ctn-prom [data-ctn=ask]');
+  if (shotsDir) await (await page.$('.ctn-prom')).screenshot({ path: path.join(shotsDir, 'portafoglio-da-caricare.png') });
+  await page.click('.ctn-prom [data-ctn=ask]');
+  await page.click('.ctn-prom [data-ctn=saltamese]');
+  await page.waitForFunction(m => ctnState().saltati.includes('lago/acqua|' + m) && !/ACQUA di Lago · /i.test(document.querySelector('.ctn-prom')?.innerText || ''), meseScorso);
+  const [xdl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('[data-ctn=esporta]')]);
+  const xb = fs.readFileSync(await xdl.path()).toString('base64');
+  const xls = await page.evaluate(b => { const wb = XLSX.read(b, { type: 'base64' }); return wb.SheetNames.join(',') + '|' + XLSX.utils.sheet_to_json(wb.Sheets['Per voce'], { header: 1 })[0].slice(0, 4).join(',') + '|' + XLSX.utils.sheet_to_json(wb.Sheets.Spese, { header: 1 })[0][0]; }, xb);
+  expect(/^spese-case-\d{4}\.xlsx$/.test(xdl.suggestedFilename()) && xls === 'Per voce,Spese|Casa,Voce,Gen,Feb|Mese di riferimento', 'Excel delle spese: ' + xdl.suggestedFilename() + ' ' + xls);
+  await page.click('[data-ctn=pagina][data-id=""]');
+  await page.waitForFunction(() => document.querySelector('.ctn-title-t')?.textContent === 'Portafoglio' && /Saldo dei contenitori nei prossimi 12 mesi/.test(document.getElementById('ctnRoot').innerText));
+  if (shotsDir) await page.locator('#ctnRoot .card', { hasText: 'Saldo dei contenitori' }).screenshot({ path: path.join(shotsDir, 'portafoglio-cassa.png') });
+  await page.evaluate(async () => { for (const n of [5, 4, 3, 2]) await ctnDel('h_pr' + n); await ctnSaveCfg({ saltati: [] }); ctnPagina = 'costi'; renderMain(); });
   // un avviso gia' pagato non si riaggiunge
   await page.click('[data-ctn=newspesa]');
   await page.fill('#ctnForm [name=casa]', 'LAGO'); await page.fill('#ctnForm [name=voce]', 'TARI'); await page.fill('#ctnForm [name=importo]', '100'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.uncheck('#ctnForm [name=pagata]');
