@@ -6693,7 +6693,15 @@ function ctnPezzi(st, oggi = todayISO()){
 }
 // Due spese che sembrano la stessa: stessa casa e voce, importo entro 3 euro (commissioni, arrotondamenti), date entro 8
 // mesi (un avviso pagato in ritardo). Non lo sono due bollette con periodi diversi ne' due della stessa fornitura a mesi diversi.
+// Due pagamenti diversi anche se uguali per importo e data: codici del bonifico (TRN/CRO) diversi; se una delle due non ha il
+// codice (salvata prima), due bonifici allo stesso beneficiario con causali diverse (es. le rette di due figli).
+function ctnPagamentiDiversi(a, b){
+  if(a.rif && b.rif) return a.rif!==b.rif;
+  const bon = x=>/^(iban|ben):/.test(x.chiave || '');
+  return bon(a) && bon(b) && a.chiave===b.chiave && !!a.nota && !!b.nota && normName(a.nota)!==normName(b.nota);
+}
 function ctnForseStessa(a, b){
+  if(ctnPagamentiDiversi(a, b)) return false;
   if(!ctnStessaVoce(a, b) || Math.abs(a.importo - b.importo) > 3 || !a.importo || !b.importo) return false;
   const giorni = Math.abs(new Date(a.data) - new Date(b.data)) / 864e5;
   if(giorni > 240 || (a.dal && b.dal && (a.dal!==b.dal || a.al!==b.al))) return false;
@@ -6928,7 +6936,9 @@ function ctnParseBonifico(lines){
     // "staordinarie": scritto anche cosi' nelle causali
     const voce = /str?aordinari/i.test(desc) ? 'SPESE STRA.' : /ordinari|condomin/i.test(desc + ' ' + ben) ? 'SPESE ORD.' : ctnVoceDa(desc);
     const iban = v(/IBAN BENEFICIARIO\s+(IT\w+)/i) || v(/DATI BENEFICIARIO[\s\S]*?^IBAN\s+(IT\w+)/im);
-    return { casaSpesa: true, voce, importo, data: pagata || todayISO(), pagata, nota: desc.slice(0, 100), chiave: iban ? 'iban:'+iban : ben ? 'ben:'+normName(ben) : '', fornitore: ben, luogo: ben, testo: '', avvisi: [] };
+    // codice del bonifico (TRN o CRO): distingue due bonifici uguali (le rette di due figli), non si mostra
+    const rif = v(/(?:codice di riferimento(?: \(TRN\))?|\bTRN\b|\bCRO\b)[:\s]+([A-Z0-9]{8,})/i);
+    return { casaSpesa: true, voce, importo, data: pagata || todayISO(), pagata, nota: desc.slice(0, 100), chiave: iban ? 'iban:'+iban : ben ? 'ben:'+normName(ben) : '', rif, fornitore: ben, luogo: ben, testo: '', avvisi: [] };
   }).filter(Boolean);
 }
 // Bolletta (luce, gas, telefono, internet, acqua, avviso TARI): totale da pagare, scadenza, periodo, addebito automatico,
@@ -7521,11 +7531,12 @@ async function ctnSalvaSpesa(d, f, st){
   if(d.dal && d.al && d.al < d.dal) throw new Error('Il periodo finisce prima di cominciare.');
   const importo = ctnNum(d.importo, 'Importo', true);
   const s = { tipo:'spesa', casa, voce, importo, data: d.data, pagata: d.pagata ? d.data : '', dal: d.dal, al: d.al, fornitore: d.fornitore, nota: d.nota,
-    ripeti: !!d.ripeti, fino: d.ripeti ? d.fino : '', chiave: f.chiave || '', pdf: f.pdf || [] };
+    ripeti: !!d.ripeti, fino: d.ripeti ? d.fino : '', chiave: f.chiave || '', rif: f.rif || '', pdf: f.pdf || [] };
   let id = f.id, msg = '';
   const stessa = x=>x.id!==id && ctnStessaVoce(x, s);
   if(!id){
-    if(st.spese.some(x=>stessa(x) && Math.abs(x.importo - importo) < 0.01 && ((x.pagata || x.data).slice(0,7)===(s.pagata || s.data).slice(0,7) || (s.al && x.al===s.al)))) throw new Error('Questa spesa è già registrata.');
+    if(s.rif && st.spese.some(x=>x.rif===s.rif)) throw new Error('Questo bonifico è già registrato.');
+    if(st.spese.some(x=>stessa(x) && !ctnPagamentiDiversi(x, s) && Math.abs(x.importo - importo) < 0.01 && ((x.pagata || x.data).slice(0,7)===(s.pagata || s.data).slice(0,7) || (s.al && x.al===s.al)))) throw new Error('Questa spesa è già registrata.');
     const vicina = x=>stessa(x) && ctnForseStessa(x, s);
     const pagataGia = !s.pagata && st.spese.find(x=>vicina(x) && x.pagata);
     if(pagataGia) throw new Error(`È già registrata come pagata il ${fmtDate(pagataGia.pagata)}: niente da aggiungere.`);

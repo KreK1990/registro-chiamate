@@ -2390,6 +2390,8 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
       due: [due.length, due[0].importo, due[1].importo, due[1].voce, due[0].data.slice(5), due[0].pagata, due[0].avvisi.length].join('|'),
       bon: bon.map(b => [b.voce, b.importo, b.pagata, b.chiave.slice(0, 5)].join(' ')).join('|'),
       cb: [cb.voce, cb.importo, cb.pagata, cb.nota, cb.chiave].join('|'), nonBolletta,
+      trn: ctnParseBonifico(['OGGETTO : Contabile Bonifico Istantaneo', 'VALUTA DI ADDEBITO 30/11/2026', 'BENEFICIARIO ASILO PROVA', 'IMPORTO IN EURO 535,00 €', 'DESCRIZIONE RETTA OTTOBRE - FIGLIO A', 'CODICE DI RIFERIMENTO (TRN) CPUPROVA0000000001', 'COMMISSIONI 0,00 €'])[0].rif
+        + '|' + [[{ rif: 'A' }, { rif: 'B' }], [{ rif: 'A' }, { rif: 'A' }], [{ chiave: 'ben:x', nota: 'RETTA - FIGLIO A' }, { chiave: 'ben:x', nota: 'RETTA - FIGLIO B' }], [{ chiave: 'comune:Z', nota: 'TARI' }, { chiave: 'comune:Z', nota: '' }]].map(([a, b]) => ctnPagamentiDiversi(a, b)).join(' '),
       date: [ctnData('7 febbraio 2022'), ctnData('30.12.2026'), ctnData('31/13/2026')].join('|'),
       ripete: [ctnSpese(mutuo, '2026-12-31').map(s => s.data).sort().join(' '), ctnSpese(mutuo, '2026-12-15').length].join('|'),
       manca: ctnMancanti(luce, '2026-12-13').map(m => [m.voce, m.ogni].join(' ')).join('|') + '/' + ctnMancanti(luce, '2026-09-20').length,
@@ -2413,6 +2415,7 @@ await test('spese delle case: lettura di F24, bonifici e bollette, ripetute, man
   expect(r.due === '2|100|50|TARI|12-16||2', 'F24 con due comuni: ' + r.due);
   expect(r.bon === 'SPESE STRA. 1054.91 2026-01-09 iban:|SPESE ORD. 810 2026-09-25 ben:c', 'bonifici: ' + r.bon);
   expect(r.cb === 'TARI|102.5|2026-06-24|TARI 2026 - AVVISO N. 1 DEL 09/06/2026|ente:comune di prova', 'pagoPA: ' + r.cb);
+  expect(r.trn === 'CPUPROVA0000000001|true false true false', 'codice del bonifico e pagamenti diversi: ' + r.trn);
   expect(r.nonBolletta === null, 'la fattura delle provvigioni non è una bolletta');
   expect(r.date === '2022-02-07|2026-12-30|', 'date: ' + r.date);
   expect(r.ripete === '2026-09-30 2026-10-30 2026-11-05 2026-12-30|3', 'spesa ripetuta ogni mese: ' + r.ripete);
@@ -2468,6 +2471,28 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForFunction(() => !document.getElementById('ctnForm') && /Segnata come pagata/.test(document.getElementById('ctnRoot').innerText));
   const t = await page.evaluate(() => ctnState().spese.filter(x => x.casa === 'LAGO').map(x => [x.importo, x.pagata, x.chiave].join(' ')));
   expect(t.length === 1 && t[0] === '102.5 2026-11-20 ente:comune di lago', 'la ricevuta completa l\'avviso: ' + JSON.stringify(t));
+  // due rette uguali (stesso importo, stesso giorno) per due figli: codici del bonifico diversi, entrambe salvate; la stessa
+  // contabile caricata di nuovo no; il codice non si vede
+  const retta = (rif, nota) => ({ casaSpesa: true, voce: 'ASILO', importo: 535, data: '2026-11-30', pagata: '2026-11-30', nota, chiave: 'iban:IT00X1', rif, fornitore: 'ASILO PROVA', luogo: '', avvisi: [] });
+  for (const [rif, nota] of [['TRNPROVA0001', 'RETTA OTTOBRE - FIGLIO A'], ['TRNPROVA0002', 'RETTA OTTOBRE - FIGLIO B']]) {
+    await page.evaluate(q => { ctnQueue = [q]; ctnNext(); }, retta(rif, nota));
+    await page.waitForSelector('#ctnForm [name=casa]');
+    await page.fill('#ctnForm [name=casa]', 'LAGO');
+    await page.click('#ctnForm [type=submit]');
+    await page.waitForFunction(() => !document.getElementById('ctnForm'));
+  }
+  const rette = await page.evaluate(() => ctnState().spese.filter(x => x.voce === 'ASILO').map(x => x.rif).sort().join(' '));
+  expect(rette === 'TRNPROVA0001 TRNPROVA0002', 'due rette uguali con codici diversi: ' + rette);
+  await page.evaluate(q => { ctnQueue = [q]; ctnNext(); }, retta('TRNPROVA0002', 'RETTA OTTOBRE - FIGLIO B'));
+  await page.waitForSelector('#ctnForm [name=casa]');
+  await page.fill('#ctnForm [name=casa]', 'LAGO');
+  await page.click('#ctnForm [type=submit]');
+  await page.waitForFunction(() => /già registrato/.test(document.getElementById('ctnRoot').innerText));
+  expect(await page.evaluate(() => ctnState().spese.filter(x => x.voce === 'ASILO').length) === 2, 'la stessa contabile salvata due volte');
+  await page.evaluate(() => { ctnEdit = null; ctnMsg = ''; ctnSpVoci.add('lago/asilo'); renderMain(); document.querySelectorAll('[data-ctn-det]').forEach(d => { d.open = true; }); });
+  const txtRette = await page.evaluate(() => document.getElementById('ctnRoot').innerText);
+  expect(!/TRNPROVA/.test(txtRette) && !/doppione\?/.test(txtRette), 'codice del bonifico a video o rette segnate come doppioni');
+  await page.evaluate(async () => { ctnSpVoci.delete('lago/asilo'); for (const x of ctnState().spese.filter(x => x.voce === 'ASILO')) await ctnDel(x.id); });
   // un avviso gia' pagato non si riaggiunge
   await page.click('[data-ctn=newspesa]');
   await page.fill('#ctnForm [name=casa]', 'LAGO'); await page.fill('#ctnForm [name=voce]', 'TARI'); await page.fill('#ctnForm [name=importo]', '100'); await page.fill('#ctnForm [name=data]', '2026-11-30'); await page.uncheck('#ctnForm [name=pagata]');
