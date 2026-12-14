@@ -2485,14 +2485,26 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   await page.waitForSelector('.ctn-spdett');
   const dett = await page.evaluate(() => ({ t: document.querySelector('.ctn-spdett').innerText, pdf: document.querySelectorAll('.ctn-spdett [data-ctn=pdfspesa]').length }));
   expect(/2026: una spesa, 45,60/.test(dett.t) && /45,60/.test(dett.t) && dett.pdf === 1 && /2025: (nessuna spesa|[^:\n]+ dal foglio Excel)/.test(dett.t), 'dettaglio della voce: ' + JSON.stringify(dett));
+  if (shotsDir) await page.locator('.ctn-spdett').screenshot({ path: shotsDir + '/spese-voce-mesi.png' });
+  const mesi = await page.evaluate(() => [...document.querySelectorAll('.ctn-spdett .ctn-mesi')[0].children].map(d => d.className + ':' + d.querySelector('strong').textContent));
+  // la bolletta di 45,60 per settembre-ottobre: divisa sui due mesi; gli altri mesi passati vuoti (meno della meta' pieni: non segnati)
+  expect(mesi[8] === 'pieno:22,43' && mesi[9] === 'pieno:23,17' && mesi[0] === ':—' && mesi[11] === (new Date().getMonth() === 11 ? ':—' : 'futuro:'), 'mesi della voce: ' + mesi.join(' '));
   await page.click('[data-ctn=spvoce][data-id="mare/luce"]');
   await page.waitForFunction(() => !document.querySelector('.ctn-spdett'));
+  // con la voce presente in quasi tutti i mesi, quello dimenticato si vede
+  const buco = await page.evaluate(() => { const st = ctnState(); st.spese = ['01','02','03','05','06','07','08'].map((m, i) => ({ id: 'g' + i, casa: 'MARE', voce: 'GAS', importo: 10, data: `2026-${m}-15`, pagata: `2026-${m}-15`, dal: `2026-${m}-01`, al: `2026-${m}-10` }));
+    const d = document.createElement('div'); ctnSpVoci.add('mare/gas'); d.innerHTML = ctnSpeseHtml(st, null); ctnSpVoci.delete('mare/gas');
+    return [...d.querySelectorAll('.ctn-spdett .ctn-mesi')[0].children].slice(0, 6).map(x => x.className).join(' '); });
+  expect(buco === 'pieno pieno pieno manca pieno pieno', 'mese dimenticato segnato: ' + buco);
+  if (shotsDir) { await page.evaluate(() => { const st = ctnState(); st.spese = ['01','02','03','05','06','07','08'].map((m, i) => ({ id: 'g' + i, casa: 'MARE', voce: 'GAS', importo: 10 + i, data: `2026-${m}-15`, pagata: `2026-${m}-15`, dal: `2026-${m}-01`, al: `2026-${m}-10` }));
+    ctnSpVoci.add('mare/gas'); const d = document.createElement('div'); d.id = 'provaMesi'; d.className = 'card'; d.innerHTML = ctnSpeseHtml(st, null); document.getElementById('ctnRoot').prepend(d); ctnSpVoci.delete('mare/gas'); });
+    await page.locator('#provaMesi .ctn-spdett').first().screenshot({ path: shotsDir + '/spese-voce-buco.png' }); await page.evaluate(() => { document.getElementById('provaMesi').remove(); }); }
   // elenco, modifica ed eliminazione con il PDF
-  const id = await page.evaluate(() => ctnState().spese.find(x => x.voce === 'LUCE').id), path = await page.evaluate(id => ctnDocs.get(id).pdf[0].path, id);
+  const id = await page.evaluate(() => ctnState().spese.find(x => x.voce === 'LUCE').id), pdfPath = await page.evaluate(id => ctnDocs.get(id).pdf[0].path, id);
   await page.evaluate(() => { document.querySelector('[data-ctn-det=spelenco]').open = true; });
   await page.click(`[data-ctn=editspesa][data-id="${id}"]`);
   await page.click('[data-ctn=ask][data-id=delspesa]'); await page.click('[data-ctn=delspesa]');
-  await page.waitForFunction(([id, p]) => !ctnDocs.has(id) && !window.__fake.files.has(p), [id, path]);
+  await page.waitForFunction(([id, p]) => !ctnDocs.has(id) && !window.__fake.files.has(p), [id, pdfPath]);
   await page.setViewportSize({ width: 390, height: 844 });
   await show_(page, 'contenitori');
   await page.evaluate(() => document.querySelectorAll('[data-ctn-det]').forEach(d => { d.open = true; }));

@@ -302,6 +302,16 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-spvoce{font-size:13px;padding:2px 0;text-align:left;}
 .ctn-spvoce small{color:var(--muted);}
 .ctn-spdett{margin:0 0 10px 12px;padding:4px 10px 6px;border-left:3px solid var(--border-strong);}
+.ctn-mesi{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin:4px 0 8px;}
+.ctn-mesi > div{border:1px solid var(--border);padding:3px 4px;font-size:11.5px;text-align:center;min-height:40px;}
+.ctn-mesi span{display:block;color:var(--muted);text-transform:uppercase;font-size:10.5px;}
+.ctn-mesi strong{display:block;font-weight:600;font-variant-numeric:tabular-nums;}
+.ctn-mesi small{display:block;color:var(--muted);font-size:10px;}
+.ctn-mesi .pieno{background:color-mix(in srgb, var(--accent) 12%, transparent);border-color:var(--accent);}
+.ctn-mesi .manca{background:color-mix(in srgb, var(--danger) 12%, transparent);border-color:var(--danger);color:var(--danger);}
+.ctn-mesi .manca span{color:var(--danger);}
+.ctn-mesi .futuro{border-style:dashed;opacity:.5;}
+@media (max-width:700px){ .ctn-mesi{grid-template-columns:repeat(6,minmax(0,1fr));} }
 .ctn-spdett-h{font-size:12.5px;font-weight:600;margin:6px 0 2px;}
 .net-row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--border);}
 .net-row:last-child{border-bottom:none;}
@@ -7321,7 +7331,15 @@ function ctnSpeseHtml(st, q){
       return { v, k: normName(g)+'/'+k, a, p, tot: a.length ? somma(a) : null, pv, daFoglio: !p.length && pv!=null, foglio, ult };
     }).sort((x, z)=>(z.tot || 0) - (x.tot || 0));
     // dettaglio di una voce (clic sul nome): le spese di ogni anno con i loro file, o i numeri del foglio Excel
-    const anno_ = (l, a, r)=>l.length ? `<div class="ctn-spdett-h">${a}: ${unici(l).length===1 ? 'una spesa' : unici(l).length+' spese'}, ${fmtEuro(somma(l))}</div>${unici(l).sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data)).map(s=>riga(s, a)).join('')}`
+    // i 12 mesi dell'anno (richiesta dell'utente 2026-12-14: vedere subito il mese dimenticato): quanto conta in ogni mese e
+    // da quante spese; i mesi passati vuoti sono segnati se la voce c'e' in almeno meta' dei mesi passati (non TARI o IMU)
+    const griglia = (l, a)=>{
+      const passati = a < cur ? 12 : a===cur ? +oggi.slice(5,7) : 0;
+      const m = Array.from({ length: 12 }, (_, i)=>{ const x = l.filter(s=>s.mese===`${a}-${String(i + 1).padStart(2,'0')}`); return { v: somma(x), n: new Set(x.map(s=>s.id)).size }; });
+      const pieni = m.slice(0, passati).filter(x=>x.n).length, segna = passati && pieni >= Math.ceil(passati / 2);
+      return `<div class="ctn-mesi">${m.map((x, i)=>`<div class="${x.n ? 'pieno' : i >= passati ? 'futuro' : segna ? 'manca' : ''}" title="${MONTHS_LONG[i]} ${a}${x.n ? `: ${x.n===1 ? 'una spesa' : x.n+' spese'}` : i < passati ? ': nessuna spesa' : ''}"><span>${MONTHS_LONG[i].slice(0,3)}</span><strong>${x.n ? fmtEuro(x.v).replace(/\s?€$/, '') : i >= passati ? '' : segna ? 'manca' : '—'}</strong>${x.n > 1 ? `<small>${x.n} spese</small>` : ''}</div>`).join('')}</div>`;
+    };
+    const anno_ = (l, a, r)=>l.length ? `<div class="ctn-spdett-h">${a}: ${unici(l).length===1 ? 'una spesa' : unici(l).length+' spese'}, ${fmtEuro(somma(l))}</div>${griglia(l, a)}${unici(l).sort((x, z)=>(z.pagata || z.data).localeCompare(x.pagata || x.data)).map(s=>riga(s, a)).join('')}`
       : r.daFoglio && a===prec ? `<div class="ctn-spdett-h">${a}: ${fmtEuro(r.pv)} dal foglio Excel SPESE CASE</div><div class="fc-note">Il foglio ha solo il totale dell'anno, non le singole spese: per controllarlo serve il foglio stesso.</div>`
       : `<div class="ctn-spdett-h">${a}: nessuna spesa registrata</div>`;
     return `<div class="ctn-prev fatt-th"><span><strong>${esc(ctnNomeCasa(st, g))}</strong></span><span>${y}</span><span>${prec}</span><span>Ultima</span></div>
