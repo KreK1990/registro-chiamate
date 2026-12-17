@@ -824,6 +824,7 @@ tr.proj-won td:first-child{box-shadow:inset 4px 0 0 var(--brand-yellow);}
 .timeline .ph-date{grid-area:date;display:flex;gap:6px;align-items:center;}
 .timeline .ph-date input{width:auto;}
 .timeline .ph-extra{grid-area:extra;background:var(--bg);padding:8px 10px;border-radius:2px;}
+.timeline .ph-files + .ph-extra{grid-area:auto;grid-column:2 / -1;}   /* sotto i file della fase, non sopra */
 .part-row{display:grid;grid-template-columns:1fr 230px auto;grid-template-areas:"contact role del";gap:8px;margin-bottom:8px;}
 .part-row .part-contact{grid-area:contact;}
 .part-row .part-role{grid-area:role;}
@@ -2608,7 +2609,7 @@ function parseOrderConfirmation(lines){
     totaleMerce: num(find(/Totale merce\s+([\d.]+,\d{2})/)),
     trasporto: num(find(/Spese di trasporto\s+([\d.]+,\d{2})/)),
     imponibile: num(find(/Imponibile\s+([\d.]+,\d{2})/)),
-    confermaOrdine: /Conferma d'ordine/i.test(text),
+    confermaOrdine: /Conferma d['’]ordine/i.test(text),
     righe: parseOrderLines(lines)
   };
 }
@@ -2619,6 +2620,18 @@ async function readOrderPdf(file){
   for(let i=1; i<=doc.numPages; i++){ const pg = await doc.getPage(i); lines = lines.concat(pdfItemsToLines((await pg.getTextContent()).items)); }
   if(!lines.length) throw new Error('il PDF non contiene testo (forse è una scansione): inserisci l\'ordine a mano');
   return parseOrderConfirmation(lines);
+}
+// Scheda del progetto con il modulo dell'ordine compilato dal PDF letto (`r`). `file` = PDF da allegare al salvataggio,
+// null se e' gia' stato allegato (fase "Conferma d'ordine").
+function openOrderForm(target, r, file, fileName){
+  const existing = r.numero ? (target.ordini||[]).find(o=>String(o.numero||'')===r.numero) : null;
+  const note = [r.riferimento ? `Rif. ${r.riferimento}` : '', r.cliente, r.luogo ? `consegna a ${r.luogo}` : '', r.trasporto ? `trasporto ${fmtNum(r.trasporto)} € escluso` : ''].filter(Boolean).join(' · ');
+  const prefill = { data: r.data || todayISO(), numero: r.numero, importo: r.totaleMerce, consegna: r.consegna, note };
+  openProject(target.id);
+  orderEdit = { projectId: target.id, id: existing ? existing.id : 'new', prefill, file,
+    info: { ...r, fileName, allegato: !file, existing: !!existing, otherProject: r.progetto && r.progetto!==String(target.codice||'') ? r.progetto : '' } };
+  renderMain();
+  document.getElementById('ordSaveBtn')?.scrollIntoView({ block:'center' });
 }
 // Apre il modulo dell'ordine precompilato. p = progetto (dalla scheda) o null (dall'elenco).
 function pickOrderPdf(p){
@@ -2636,14 +2649,7 @@ function pickOrderPdf(p){
       return;
     }
     if(isLost(target)){ alert(`Il progetto ${target.codice} è segnato come perso: riaprilo prima di aggiungere ordini.`); return; }
-    const existing = r.numero ? (target.ordini||[]).find(o=>String(o.numero||'')===r.numero) : null;
-    const note = [r.riferimento ? `Rif. ${r.riferimento}` : '', r.cliente, r.luogo ? `consegna a ${r.luogo}` : '', r.trasporto ? `trasporto ${fmtNum(r.trasporto)} € escluso` : ''].filter(Boolean).join(' · ');
-    const prefill = { data: r.data || todayISO(), numero: r.numero, importo: r.totaleMerce, consegna: r.consegna, note };
-    openProject(target.id);
-    orderEdit = { projectId: target.id, id: existing ? existing.id : 'new', prefill, file,
-      info: { ...r, fileName: file.name, existing: !!existing, otherProject: r.progetto && r.progetto!==String(target.codice||'') ? r.progetto : '' } };
-    renderMain();
-    document.getElementById('ordSaveBtn')?.scrollIntoView({ block:'center' });
+    openOrderForm(target, r, file, file.name);
   });
   input.click();
 }
@@ -2654,7 +2660,7 @@ function pdfInfoHtml(info){
     ${info.existing ? `<div class="pdf-warn">L'ordine n° ${esc(info.numero)} è già registrato: salvando ne aggiorni i dati.</div>` : ''}
     ${(info.righe||[]).length ? `<div class="fc-note">Articoli: ${orderLinesSummary(info.righe)}</div>` : '<div class="fc-note">Articoli non trovati nel PDF: l\'ordine non entrerà nei metri venduti.</div>'}
     <div class="fc-note">${info.totaleMerce!=null ? 'Importo: totale merce, senza trasporto e IVA.' : '<span class="pdf-warn">Totale merce non trovato nel PDF: scrivi l\'importo della sola merce.</span>'}</div>
-    ${storageAvailable() ? `<label class="pdf-attach"><input type="checkbox" id="ordAttachPdf" ${info.existing ? '' : 'checked'}> Allega il PDF ai documenti del progetto</label>` : ''}
+    ${info.allegato ? '<div class="fc-note">Il PDF è già allegato alla fase "Conferma d\'ordine".</div>' : storageAvailable() ? `<label class="pdf-attach"><input type="checkbox" id="ordAttachPdf" ${info.existing ? '' : 'checked'}> Allega il PDF ai documenti del progetto</label>` : ''}
     <div class="fc-note">Controlla i campi e premi "Salva ordine".</div>
   </div>`;
 }
@@ -3850,29 +3856,51 @@ function bindTripSettings(){
 // promemoria.attesa giorni (7); anche li' "Allega file". Ascoltatori su document (servono sia
 // nella scheda progetto sia in Oggi).
 // ---------------------------------------------------------------------------
-const PHASE_FILES = ['elaborati', 'propostaTecnica', 'offertaEconomica'];
+const PHASE_FILES = ['elaborati', 'propostaTecnica', 'offertaEconomica', 'confermaOrdine'];
 function phaseLabel(key){ const ph = PROJECT_PHASES.find(x=>x.key===key); return ph ? ph.label : key; }
 function phaseFilesHtml(p, key){
   if(!PHASE_FILES.includes(key) || !storageAvailable()) return '';
-  const files = (p.allegati||[]).filter(a=>a.tag===key);
+  const conf = key==='confermaOrdine', files = (p.allegati||[]).filter(a=>a.tag===key || (conf && a.tag==='ordine'));   // 'ordine' = PDF allegati da "Leggi da PDF"
   return `<div class="ph-files">
     ${files.map(a=>`<div class="ph-file"><span class="name-link" data-attach-open="${a.id}">${esc(a.nome)}</span> <span class="fc-note">${fmtDate(a.caricatoIl)}</span></div>`).join('')}
-    <button type="button" class="btn secondary small" data-phase-attach="${p.id}|${key}">Allega file</button>
-    <span class="fc-note ph-drop-hint">oppure trascinalo qui</span>
+    <button type="button" class="btn secondary small" data-phase-attach="${p.id}|${key}">${conf ? 'Allega la conferma d\'ordine' : 'Allega file'}</button>
+    <span class="fc-note ph-drop-hint">${conf ? 'oppure trascina qui il PDF: se è una conferma Schöck leggo data e importo e preparo l\'ordine' : 'oppure trascinalo qui'}</span>
   </div>`;
 }
-async function attachToPhase(pid, key, files){
+// Fase "Conferma d'ordine" (richiesta dell'utente 2026-12-17): il PDF si allega e, se e' una conferma Schöck, la fase prende
+// la data dell'ordine e si apre il modulo dell'ordine gia' compilato (se quel numero non e' gia' registrato). Un PDF di
+// un altro progetto si allega solo con "Allega lo stesso"; uno non leggibile (scansione) si allega e basta.
+async function attachToPhase(pid, key, files, anyway){
   const p = projects.find(x=>x.id===pid);
   if(!p || !files.length) return;
+  const close = ' <button class="btn secondary small" id="noticeClose">Chiudi</button>';
+  let ordine = null;   // { r, nome } della prima conferma letta
+  if(key==='confermaOrdine'){
+    if(isLost(p)){ showNotice('Il progetto è segnato come perso: riaprilo prima di aggiungere la conferma d\'ordine.'+close); return; }
+    const gia = (p.allegati||[]).filter(a=>a.tag===key || a.tag==='ordine');
+    files = files.filter(f=>!gia.some(a=>a.nome===f.name && a.size===f.size));
+    if(!files.length){ showNotice('Questo file è già allegato alla conferma d\'ordine.'+close); return; }
+    for(const f of files.filter(f=>/\.pdf$/i.test(f.name))){
+      const r = await readOrderPdf(f).catch(()=>null);
+      if(!r || !(r.numero || r.totaleMerce)) continue;
+      if(!anyway && r.progetto && p.codice && r.progetto!==String(p.codice)){
+        showNotice(`"${esc(f.name)}" è del progetto ${esc(r.progetto)}, non di <strong>${esc(projectTitle(p))}</strong>: non l'ho allegato. <button class="btn small" id="phaseAnyway">Allega lo stesso</button>`+close);
+        document.getElementById('phaseAnyway')?.addEventListener('click', ()=>attachToPhase(pid, key, files, true));
+        return;
+      }
+      if(!ordine || (p.ordini||[]).some(o=>String(o.numero||'')===ordine.r.numero)) ordine = { r, nome: f.name };
+    }
+  }
   showNotice(`Caricamento di ${files.length===1 ? `"${esc(files[0].name)}"` : files.length+' file'} in ${esc(phaseLabel(key))}…`);
   try{
     await addProjectFiles(p, files, key);
     attachBusy = ''; renderAttachStatus();
     const fresh = projects.find(x=>x.id===pid) || p;
     const marked = !(fresh.fasi && fresh.fasi[key]);
-    if(marked) await setProjectPhase(fresh, key, todayISO());
-    showNotice(`${files.length===1 ? 'File allegato' : files.length+' file allegati'} a <strong>${esc(projectTitle(fresh))}</strong> · ${esc(phaseLabel(key))}${marked ? ', fase segnata con la data di oggi' : ''}. <button class="btn secondary small" id="noticeClose">Chiudi</button>`);
-  }catch(e){ attachBusy = ''; renderAttachStatus(); showNotice(`Caricamento non riuscito: ${esc(e.message||e.code||'')} <button class="btn secondary small" id="noticeClose">Chiudi</button>`); }
+    const dOrd = ordine && ordine.r.data && ordine.r.data <= todayISO() ? ordine.r.data : '';
+    if(marked) await setProjectPhase(fresh, key, dOrd || todayISO());
+    showNotice(`${files.length===1 ? 'File allegato' : files.length+' file allegati'} a <strong>${esc(projectTitle(fresh))}</strong> · ${esc(phaseLabel(key))}${marked ? (dOrd ? `, fase segnata con la data dell'ordine (${fmtDate(dOrd)})` : ', fase segnata con la data di oggi') : ''}. <button class="btn secondary small" id="noticeClose">Chiudi</button>`);
+  }catch(e){ ordine = null; attachBusy = ''; renderAttachStatus(); showNotice(`Caricamento non riuscito: ${esc(e.message||e.code||'')} <button class="btn secondary small" id="noticeClose">Chiudi</button>`); }
   // si ridisegna quando l'aggiornamento in tempo reale ha portato file e fase (altrimenti la
   // timeline poteva restare quella di prima)
   const n0 = (p.allegati||[]).length + files.length;
@@ -3881,6 +3909,9 @@ async function attachToPhase(pid, key, files){
     if(q && (q.allegati||[]).length >= n0 && q.fasi && q.fasi[key]) break;
     await new Promise(r=>setTimeout(r, 100));
   }
+  // ordine non ancora registrato: modulo compilato, se si e' ancora nella scheda e non c'e' gia' un modulo aperto
+  const q = projects.find(x=>x.id===pid);
+  if(ordine && q && view==='projectDetail' && selectedProjectId===pid && !orderEdit && !(ordine.r.numero && (q.ordini||[]).some(o=>String(o.numero||'')===ordine.r.numero))){ openOrderForm(q, ordine.r, null, ordine.nome); return; }
   if(canAutoRender()) renderMain();
 }
 document.addEventListener('click', e=>{

@@ -310,7 +310,7 @@ await test('conferma d\'ordine da PDF', async () => {
     for (let i = 1; i <= doc.numPages; i++) lines = lines.concat(pdfItemsToLines((await (await doc.getPage(i)).getTextContent()).items));
     return parseOrderConfirmation(lines);
   });
-  expect(r.numero === '2078251', 'numero ordine: ' + r.numero);
+  expect(r.confermaOrdine && r.numero === '2078251', 'numero ordine: ' + r.numero);
   expect(r.data === '2026-10-05', 'data: ' + r.data);
   expect(r.progetto === '4840879', 'progetto: ' + r.progetto);
   expect(r.consegna === '2026-10-13', 'consegna: ' + r.consegna);
@@ -665,6 +665,41 @@ await test('fasi: in attesa di Michael, file allegato alla fase dalla timeline e
   p4 = await page.evaluate(() => window.__fake.docs('projects').find(p => p.id === 'p4'));
   expect(p4.allegati.length === 2 && p4.allegati.some(a => a.tag === 'offertaEconomica'), 'offerta non allegata: ' + JSON.stringify(p4.allegati));
   await page.waitForFunction(() => document.querySelector('#main .timeline') && document.querySelector('#main .timeline').textContent.includes('offerta.pdf'), null, { timeout: 15000 }).catch(async e => { throw new Error('passo 3 (timeline): ' + JSON.stringify(await page.evaluate(() => ({ view, can: canAutoRender(), hold: plannerHold - Date.now(), glob: (projects.find(p => p.id === 'p4') || {}).fasi })))); });
+});
+
+await test('fasi: PDF della conferma d\'ordine sulla timeline, data dell\'ordine e modulo compilato', async () => {
+  await page.evaluate(d => window.__fake.put('projects', 'pco', { codice: '4800077', nome: 'Torre Conferma', via: 'Via Roma 9', citta: 'Torino', partecipanti: [], fasi: { richiesta: d }, createdAt: 4, updatedAt: 4 }), daysAgo(60));
+  await page.waitForFunction(() => projects.some(p => p.id === 'pco'));
+  await show_(page, 'projectDetail', "selectedProjectId='pco'");
+  const it = iso => iso.split('-').reverse().join('.'), doc = () => page.evaluate(() => window.__fake.docs('projects').find(p => p.id === 'pco'));
+  const pdf = (nome, prog, num, data) => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from(fakeLinesPdf(["Conferma d'ordine", 'Ordine nr. ' + num, 'Data ' + it(data), 'Progetto nr. ' + prog, 'Totale merce 1.234,50']), 'latin1') });
+  const allega = async f => { const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click('#main [data-phase-attach="pco|confermaOrdine"]')]).catch(async e => { throw new Error(f.name + ': ' + e.message.split('\n')[0] + ' ' + await page.evaluate(() => JSON.stringify({ view, notice: document.getElementById('noticeBar').innerText, n: document.querySelectorAll('[data-phase-attach="pco|confermaOrdine"]').length }))); }); await fc.setFiles(f); };
+  const avviso = re => page.waitForFunction(s => new RegExp(s).test(document.getElementById('noticeBar').innerText), re, { timeout: 15000 }).catch(async () => { throw new Error(`avviso "${re}" non comparso: ` + await page.evaluate(() => document.getElementById('noticeBar').innerText)); });
+  // di un altro progetto: non si allega da solo
+  await allega(pdf('altro.pdf', '4899999', '555', daysAgo(3)));
+  await avviso('progetto 4899999');
+  expect(!((await doc()).allegati || []).length && !(await doc()).fasi.confermaOrdine, 'PDF di un altro progetto allegato senza chiedere');
+  // il suo: allegato, fase con la data dell'ordine, modulo compilato; salvando l'ordine il PDF non si allega due volte
+  await allega(pdf('conferma.pdf', '4800077', '777', daysAgo(5)));
+  await page.waitForSelector('#ordNumero', { timeout: 15000 });
+  let d = await doc();
+  expect(d.fasi.confermaOrdine === daysAgo(5) && d.allegati.length === 1 && d.allegati[0].tag === 'confermaOrdine', 'allegato o data della fase: ' + JSON.stringify([d.fasi, d.allegati]));
+  expect(await page.inputValue('#ordNumero') === '777' && await page.inputValue('#ordImporto') === '1.234,50' && await page.inputValue('#ordData') === daysAgo(5) && !(await page.$('#ordAttachPdf')) && !/non sembra una conferma/.test(await page.textContent('.pdf-info')), 'modulo dell\'ordine non compilato');
+  expect((await page.textContent('#main .timeline')).includes('conferma.pdf'), 'il PDF non compare sotto la fase');
+  if (shotsDir) { const vs = page.viewportSize(); await page.setViewportSize({ width: 1280, height: 1500 }); await page.screenshot({ path: path.join(shotsDir, 'fase-conferma-ordine.png') }); await page.setViewportSize(vs); }
+  await page.click('#ordSaveBtn');
+  await page.waitForFunction(() => (projects.find(p => p.id === 'pco').ordini || []).length === 1 && !document.getElementById('ordNumero'));
+  d = await doc();
+  expect(d.ordini[0].importo === 1234.5 && d.allegati.length === 1, 'ordine o allegati dopo il salvataggio: ' + JSON.stringify([d.ordini, d.allegati]));
+  // lo stesso file non si ripete; un PDF che non e' una conferma si allega e basta, senza toccare la data
+  await allega(pdf('conferma.pdf', '4800077', '777', daysAgo(5)));
+  await avviso('già allegato');
+  await allega({ name: 'firmata.pdf', mimeType: 'application/pdf', buffer: Buffer.from(fakeLinesPdf(['Documento firmato']), 'latin1') });
+  await page.waitForFunction(() => document.querySelector('#main .timeline')?.textContent.includes('firmata.pdf'), null, { timeout: 15000 });
+  d = await doc();
+  expect(d.allegati.length === 2 && d.fasi.confermaOrdine === daysAgo(5) && !(await page.$('#ordNumero')), 'secondo allegato: ' + JSON.stringify([d.fasi, d.allegati]));
+  await page.evaluate(async () => { hideNotice(); await db.collection('projects').doc('pco').delete(); });
+  await page.waitForFunction(() => !projects.some(p => p.id === 'pco'));
 });
 
 await test('cosa fare in zona e la mia posizione sulla mappa', async () => {

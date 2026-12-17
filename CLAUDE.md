@@ -695,6 +695,10 @@ Campi principali:
   compaiono sotto la fase e nei Documenti con il nome della fase. Esito nella barra in alto (showNotice).
   Alla fine aspetta che l'aggiornamento in tempo reale porti file e fase prima di ridisegnare
   (prima la timeline poteva restare quella vecchia: emerso da un test intermittente).
+  **Conferma d'ordine** (2026-12-17): anche la fase `confermaOrdine` (mostra pure i file con tag 'ordine'). Il PDF si
+  allega e si legge con `readOrderPdf`: la fase vuota prende la data dell'ordine e, se il numero non e' gia' registrato,
+  si apre il modulo dell'ordine compilato (`openOrderForm` con file null: non si allega due volte). PDF di un altro
+  progetto: solo con "Allega lo stesso". File uguale (nome e dimensione) non si ripete. `.ph-extra` sta sotto `.ph-files`.
 - **Foto del cantiere** (scheda progetto, sopra i Documenti; blocco omonimo, solo versione online):
   ridotte sul dispositivo prima del caricamento (canvas -> JPEG; `FOTO_QUALITA`: normale 2560 px
   q 0,85 ~1 MB, predefinita, o alta 4000 px q 0,9, scelta dall'utente il 2026-10-06; in Impostazioni,
