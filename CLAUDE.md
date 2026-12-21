@@ -283,7 +283,9 @@ Campi principali:
   "Annulla consegna" la toglie (e svuota merceCantiere se era quella data e nessun altro ordine).
   Badge `delBadge` (e nel menu) = consegne di oggi o in ritardo non segnate (`deliveriesDue`).
   `delEdit` = modulo aperto (blocca i ridisegni automatici in `canAutoRender`).
-- **Fatturazione provvigioni** (Consegne -> scheda "Fatturazione", `delTab`, blocco omonimo, 2026-10-21; modello: il
+- **Fatturazione provvigioni** (voce di menu "Fatturazione" sotto Commesse, dopo Consegne, `view='fatt'`, blocco
+  omonimo, 2026-10-21; fino al 2026-12-21 era una scheda di Consegne. In cima alla pagina "Fatturato dell'anno": totale,
+  grafico mese per mese, obiettivo di pareggio; poi la fattura del mese; richiesta dell'utente; modello: il
   file Excel mensile dell'utente, fuori dal repo): un mese = ordini consegnati nel mese (`consegnatoIl`) o spostati a
   mano (`ordini[].meseFattura` 'YYYY-MM', es. merce uscita dal magazzino a fine mese), sommati per commessa.
   Compenso = merce x quota (25%) se il margine DB e' >= quota ("SI", default), altrimenti merce x DB (`fattFee`, come
@@ -329,7 +331,7 @@ Campi principali:
   registrata (max 12); il foglio Excel (`ctnReadSheet`: anni in riga 2, gruppo = riga con SOMMA in colonna B, diviso
   per 12) solo per una casa senza spese registrate e come storico. "Chiudi il mese" fotografa le quote (`quote`):
   da li' non si ricalcolano. Saldo = iniziale + quote dei mesi chiusi + movimenti - scadenze pagate.
-  **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di Consegne ->
+  **Prossima fattura** (`ctnProssima`): il mese dopo l'ultimo fatturato (`competenza`), con il totale di
   Fatturazione; "La incasso a" sceglie il mese (`config.incassi`), perche' per le tasse conta l'anno dell'incasso.
   **Mese saltato** (`skip`, campo `saltato`): chiude con quote a zero; tasse e INPS si ricalcolano da sole (`ctnFabbisogno`),
   le quote fisse si recuperano in parti uguali entro dicembre, le spese di casa no.

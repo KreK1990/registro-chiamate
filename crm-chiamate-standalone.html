@@ -1174,6 +1174,7 @@ h2{color:var(--accent);font-weight:800;}
         <div class="nav-group"><div class="nav-h">Commesse</div>
           <button id="navProjects">Progetti</button>
           <button id="navDeliveries">Consegne<span id="delBadge" class="nav-badge hidden"></span></button>
+          <button id="navFatt">Fatturazione</button>
           <button id="navMap">Mappa</button>
           <button id="navForecast">Forecast</button></div>
         <div class="nav-group"><div class="nav-h">Analisi</div>
@@ -1542,6 +1543,7 @@ function renderMain(){
   queueMicrotask(()=>{ mountPlanners(); mountTrips(); mountZoneMap(); hlSearch(); });   // agende per pianificare nei moduli appena disegnati
   if(tableDetailCallId){ main.innerHTML = tableDetailView(); bindTableDetail(); return; }
   if(view==='deliveries'){ main.innerHTML = deliveriesView(); bindDeliveries(); return; }
+  if(view==='fatt'){ main.innerHTML = `<h2 style="margin-bottom:12px;">Fatturazione provvigioni</h2>${fattView()}`; bindFatt(main); return; }
   if(view==='sop'){ main.innerHTML = sopFormView(); bindSopForm(); return; }
   if(view==='call'){ renderCallFlow(); return; }
   if(view==='agenda'){
@@ -3125,10 +3127,7 @@ function deliveryRowHtml(r, kind){
       : '<button class="btn small" data-del-mode="done">Consegnato</button><button class="btn secondary small" data-del-mode="post">Posticipa</button>'}</div>`}
   </div>`;
 }
-function deliveriesView(){
-  const tabs = `<div class="subnav" style="margin-bottom:12px;"><button id="delTabCons" class="${delTab==='consegne' ? 'active' : ''}">Consegne</button><button id="delTabFatt" class="${delTab==='fatt' ? 'active' : ''}">Fatturazione</button></div>`;
-  return delTab==='fatt' ? `<h2 style="margin-bottom:4px;">Fatturazione provvigioni</h2>${tabs}${fattView()}` : deliveriesListView(tabs);
-}
+function deliveriesView(){ return deliveriesListView(''); }
 function deliveriesListView(tabs){
   const t = todayISO(), in7 = addDaysISO(t, 7), rows = deliveryRows();
   const open = rows.filter(r=>!r.o.consegnatoIl), byDate = (a,b)=>(a.o.consegna||'').localeCompare(b.o.consegna||'') || (a.p.codice||'').localeCompare(b.p.codice||'');
@@ -3176,9 +3175,6 @@ async function saveDelivery(key, change){
 }
 function bindDeliveries(){
   const main = document.getElementById('main');
-  main.querySelector('#delTabCons')?.addEventListener('click', ()=>{ delTab = 'consegne'; renderMain(); });
-  main.querySelector('#delTabFatt')?.addEventListener('click', ()=>{ delTab = 'fatt'; renderMain(); });
-  if(delTab==='fatt'){ bindFatt(main); return; }
   const okDate = v=>/^\d{4}-\d{2}-\d{2}$/.test(v) && +v.slice(0,4)>=2000 && +v.slice(0,4)<=2100;
   const keyOf = el=>el.closest('[data-del-key]').dataset.delKey;
   const err = (key, t)=>{ const e = document.getElementById('delErr-'+key.replace('|','-')); if(e) e.textContent = t; };
@@ -6100,7 +6096,7 @@ async function mountReteGraph(){
 }
 
 // ---------------------------------------------------------------------------
-// Fatturazione delle provvigioni (Consegne -> "Fatturazione", richiesta dell'utente 2026-10-21)
+// Fatturazione delle provvigioni (voce "Fatturazione" sotto Commesse, view='fatt'; richiesta dell'utente 2026-10-21, pagina propria dal 2026-12-21)
 // Ogni mese l'utente fattura all'azienda: per ogni commessa la merce consegnata nel mese (ordini
 // sommati per progetto), compenso = importo x 25% se il margine (DB) e' almeno il 25% ("SI"),
 // altrimenti importo x DB; piu' le voci fisse (auto 1.000, compenso mensile 2.500, eventuali spese
@@ -6112,11 +6108,11 @@ async function mountReteGraph(){
 // dell'utente (un foglio per mese "YYYY_MM", stesse colonne e formule) e importazione dei mesi passati.
 // ---------------------------------------------------------------------------
 const FATT_DEF = { quota: 0.25, auto: 1000, fisso: 2500 };
-let fatture = new Map(), fattMese = null, delTab = 'consegne', fattMsg = '', fattOpen = new Set(), fattBusy = '';
+let fatture = new Map(), fattMese = null, fattMsg = '', fattOpen = new Set(), fattBusy = '';
 function onFattureSnapshot(snap){
   fatture = new Map(snap.docs.map(d=>[d.id, { id:d.id, ...d.data() }]));
   scheduleFattReconcile();
-  if(view==='deliveries' && delTab==='fatt' && canAutoRender()) renderMain();
+  if(view==='fatt' && canAutoRender()) renderMain();
 }
 function fattCfg(){
   const s = appSettings.fatturazione || {}, n = (v, d)=>v!=null && v!=='' && isFinite(Number(v)) ? Number(v) : d;
@@ -6205,7 +6201,8 @@ function fattView(){
           return `<div class="fatt-order"><span>Ordine${o.numero ? ' n° '+esc(o.numero) : ''} · ${fmtEuro(o.importo)} · ${o.consegnatoIl ? 'consegnato il '+fmtDate(o.consegnatoIl) : 'non ancora consegnato'}${o.meseFattura && o.meseFattura!=='no' ? ' · <strong>spostato a mano</strong>' : ''}</span>
             <label class="fatt-move">Fattura in <select data-fatt-move="${x.pid}|${x.oid}">${[-1, 0, 1].map(n=>{ const m = ymAdd(ym, n); return `<option value="${m}" ${n===0 ? 'selected' : ''}>${monthLabel(m)}</option>`; }).join('')}${o.meseFattura ? '<option value="">mese della consegna</option>' : ''}</select></label></div>`; }).join('')}</div>` : ''}
     </div>`; };
-  return `<div class="card fatt-head">
+  return `${fattSummaryHtml()}
+    <div class="card fatt-head">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
         <select id="fattMese" style="width:auto;" aria-label="Mese">${months.map(m=>{ const d = fatture.get(m) || {}; return `<option value="${m}" ${m===ym ? 'selected' : ''}>${monthLabel(m)} · ${d.stato==='emessa' ? 'emessa' : m===cur ? 'in corso' : 'da emettere'} · ${fmtEuro(fattTotal(m))}</option>`; }).join('')}</select>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -6221,7 +6218,7 @@ function fattView(){
         <span class="del-tag ${emessa ? 'done' : ''}">${emessa ? `emessa${doc.emessaIl ? ' il '+fmtDate(doc.emessaIl) : ''}${doc.importato ? ' (dal tuo Excel)' : ''}` : 'bozza'}</span>
       </div>
       <div class="fatt-cells fatt-th"><span>N° progetto</span><span>Progetto</span><span class="fatt-num">Merce</span><span class="fatt-db">DB ≥ ${c.quota*100}%?</span><span class="fatt-num">Compenso</span></div>
-      ${rows.length ? rows.map(rowHtml).join('') : `<div class="empty" style="padding:6px 0;">${emessa ? 'Nessuna commessa in questa fattura.' : 'Nessuna fornitura consegnata in questo mese: le consegne si segnano nella scheda Consegne.'}</div>`}
+      ${rows.length ? rows.map(rowHtml).join('') : `<div class="empty" style="padding:6px 0;">${emessa ? 'Nessuna commessa in questa fattura.' : 'Nessuna fornitura consegnata in questo mese: le consegne si segnano nella pagina Consegne.'}</div>`}
       ${emessa ? '' : fattAddHtml(ym)}
       <div class="fatt-sub">Spese tecniche, auto e compenso fisso</div>
       ${voci.map((v, i)=>`<div class="fatt-cells fatt-voce">
@@ -6230,14 +6227,13 @@ function fattView(){
         </div>`).join('')}
       ${emessa ? '' : `<button class="btn secondary small" id="fattVoceAdd" style="margin-top:6px;">+ Voce (es. spese tecniche assistenze in cantiere)</button>`}
       <div class="fatt-total"><span>Totale fattura</span><strong>${fmtEuro(tot)}</strong></div>
-      ${notDone.length ? `<div class="fatt-warn" style="margin-top:8px;">${notDone.length} ${notDone.length===1 ? 'ordine con consegna prevista entro il mese non è segnato' : 'ordini con consegna prevista entro il mese non sono segnati'} come consegnati: ${notDone.map(r=>`${esc(r.p.codice||'')} ${esc(r.p.nome||'')} (${fmtDate(r.o.consegna)})`).join(', ')}. Segnali nella scheda <span class="name-link" id="fattToDel">Consegne</span>.</div>` : ''}
+      ${notDone.length ? `<div class="fatt-warn" style="margin-top:8px;">${notDone.length} ${notDone.length===1 ? 'ordine con consegna prevista entro il mese non è segnato' : 'ordini con consegna prevista entro il mese non sono segnati'} come consegnati: ${notDone.map(r=>`${esc(r.p.codice||'')} ${esc(r.p.nome||'')} (${fmtDate(r.o.consegna)})`).join(', ')}. Segnali nella pagina <span class="name-link" id="fattToDel">Consegne</span>.</div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
         ${emessa ? `<button class="btn secondary small" id="fattReopenBtn">Riapri la fattura</button>` : `<button class="btn small" id="fattEmitBtn" ${rows.length || voci.length ? '' : 'disabled'}>Segna come emessa</button>`}
       </div>
       <div class="fc-note" style="margin-top:6px;">${emessa ? 'La fattura emessa resta com\'era anche se poi cambiano gli ordini; "Riapri" la ricalcola.' : `Compenso = merce × ${c.quota*100}% se il margine è almeno del ${c.quota*100}% ("SI"), altrimenti merce × margine (scrivi la percentuale, es. 18). Una fornitura uscita dal magazzino a fine mese e consegnata il mese dopo: apri gli ordini della commessa e scegli il mese.`}</div>
     </div>
     ${fattNeglectedHtml()}
-    ${fattSummaryHtml()}
     <details class="card"><summary><strong>Impostazioni del compenso</strong></summary>
       <div class="field-row" style="margin-top:8px;">
         <div><label>Provvigione (%)</label><input data-fatt-cfg="quota" inputmode="decimal" value="${esc(fmtNum(c.quota*100))}"></div>
@@ -6316,7 +6312,7 @@ function fattSummaryHtml(){
   const months12 = [...Array(12)].map((_, i)=>`${year}-${String(i + 1).padStart(2, '0')}`);
   const cols = months12.map(m=>{
     const d = data.find(x=>x.m===m), f = inc.get(m) || { arrivo: 0, fc: 0 }, future = m > cur;
-    return { m, d, fees: d ? d.fees : 0, fixed: d ? d.fixed : (future ? fixedMonth : 0), arrivo: round2(f.arrivo), fc: round2(f.fc), future, emessa: d && d.emessa };
+    return { m, d, fees: d ? Math.max(0, round2(d.tot - d.fixed)) : 0, fixed: d ? d.fixed : (future ? fixedMonth : 0), arrivo: round2(f.arrivo), fc: round2(f.fc), future, emessa: d && d.emessa };
   });
   const arrY = sum(cols, 'arrivo'), fcY = sum(cols, 'fc'), feesY = sum(data, 'fees'), fixedY = fixedMonth * 12;
   // grafico
@@ -6356,7 +6352,7 @@ function fattSummaryHtml(){
     </div>`;
   return `<div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-      <h3 style="margin:0;">Riepilogo dell'anno</h3>
+      <h3 style="margin:0;">Fatturato dell'anno</h3>
       <select id="fattYear" style="width:auto;" aria-label="Anno">${years.map(y=>`<option ${y===year ? 'selected' : ''}>${y}</option>`).join('')}</select>
     </div>
     <div class="fc-tiles">
@@ -6365,9 +6361,9 @@ function fattSummaryHtml(){
       <div class="fc-tile"><div class="fc-label">In arrivo nel ${year}</div><div class="fc-value">${fmtEuro(arrY)}</div><div class="fc-note">da ordini confermati · forecast ${fmtEuro(fcY)}</div></div>
       <div class="fc-tile"><div class="fc-label">Commesse fatturate</div><div class="fc-value">${comm.size}</div><div class="fc-note">auto e fisso ${fmtEuro(sum(data, 'fixed'))}</div></div>
     </div>
-    ${goal}
     <div class="dash-legend" style="margin-top:12px;"><span><i style="background:var(--accent);"></i>Provvigioni</span><span><i style="background:var(--border-strong);"></i>Auto e compenso fisso</span><span><i class="fb-arrivo-key"></i>In arrivo (ordini confermati)</span><span><i class="fb-fc-key"></i>Forecast (offerte, ponderato)</span></div>
     <svg viewBox="0 0 ${W} ${H}" class="fatt-chart" role="img" aria-label="Fatturato ${year} mese per mese, con le provvigioni in arrivo"><line x1="${pl}" y1="${pt + ih}" x2="${W - pr}" y2="${pt + ih}" stroke="var(--border)"></line>${bars}</svg>
+    ${goal}
     <details style="margin-top:6px;"><summary class="fc-note" style="cursor:pointer;">Mese per mese</summary>
       <div class="fatt-table"><div class="fatt-trow fatt-th"><span>Mese</span><span>Merce</span><span>Provvigioni</span><span>Fisso</span><span>Totale</span></div>
         ${data.slice().reverse().map(d=>`<div class="fatt-trow"><span class="name-link" data-fatt-goto="${d.m}">${monthLabel(d.m)}${d.emessa ? '' : ' (da emettere)'}</span><span>${fmtEuro(d.merce)}</span><span>${fmtEuro(d.fees)}</span><span>${fmtEuro(d.fixed)}</span><strong>${fmtEuro(d.tot)}</strong></div>`).join('')}
@@ -6534,7 +6530,8 @@ function scheduleFattReconcile(){ clearTimeout(fattReconTimer); fattReconTimer =
 function bindFatt(main){
   const ym = fattMese, fail = e=>{ fattMsg = 'Non salvato: '+esc(e.message || e.code || ''); renderMain(); };
   main.querySelector('#fattMese')?.addEventListener('change', e=>{ fattMese = e.target.value; fattMsg = ''; renderMain(); });
-  main.querySelector('#fattToDel')?.addEventListener('click', ()=>{ delTab = 'consegne'; renderMain(); });
+  const toDel = ()=>{ view = 'deliveries'; delEdit = null; setActiveTab('navDeliveries'); renderMain(); };
+  main.querySelector('#fattToDel')?.addEventListener('click', toDel);
   main.querySelectorAll('[data-open-project]').forEach(el=>el.addEventListener('click', ()=>openProject(el.dataset.openProject)));
   main.querySelectorAll('[data-fatt-toggle]').forEach(b=>b.addEventListener('click', ()=>{ const k = b.dataset.fattToggle; fattOpen.has(k) ? fattOpen.delete(k) : fattOpen.add(k); renderMain(); }));
   main.querySelectorAll('[data-fatt-db]').forEach(inp=>inp.addEventListener('change', ()=>{
@@ -6567,8 +6564,8 @@ function bindFatt(main){
   });
   main.querySelectorAll('[data-fatt-xdel]').forEach(b=>b.addEventListener('click', ()=>{ const doc = fatture.get(ym) || {}; fattSave(ym, { extra: (doc.extra || []).filter(x=>x.id!==b.dataset.fattXdel) }).catch(fail); }));
   main.querySelectorAll('[data-fatt-move-here]').forEach(b=>b.addEventListener('click', ()=>{ const [pid, oid] = b.dataset.fattMoveHere.split('|'); b.disabled = true; setOrderBillMonth(pid, oid, b.dataset.fattTo || ym).catch(fail); }));
-  main.querySelectorAll('[data-fatt-goto]').forEach(el=>el.addEventListener('click', ()=>{ fattMese = el.dataset.fattGoto; fattMsg = ''; renderMain(); document.getElementById('main').scrollTop = 0; }));
-  main.querySelectorAll('[data-fatt-todel]').forEach(b=>b.addEventListener('click', ()=>{ delTab = 'consegne'; renderMain(); }));
+  main.querySelectorAll('[data-fatt-goto]').forEach(el=>el.addEventListener('click', ()=>{ fattMese = el.dataset.fattGoto; fattMsg = ''; renderMain(); document.querySelector('#main .fatt-head')?.scrollIntoView({ block: 'start' }); }));
+  main.querySelectorAll('[data-fatt-todel]').forEach(b=>b.addEventListener('click', toDel));
   main.querySelector('#fattYear')?.addEventListener('change', e=>{ fattYear = e.target.value; renderMain(); });
   const voci = ()=>fattVoci(ym).map(v=>({ ...v }));
   main.querySelectorAll('[data-fatt-vdesc]').forEach(inp=>inp.addEventListener('change', ()=>{ const vv = voci(); vv[+inp.dataset.fattVdesc].desc = inp.value.trim(); fattSave(ym, { voci: vv }).catch(fail); }));
@@ -7357,7 +7354,7 @@ function ctnScadenzeAnno(y){
     r('saldo-tasse', `Imposta: saldo ${p} + 1° acconto ${y}`, '06-30', 'tasse'), r('saldo-inps', `INPS oltre il minimale: saldo ${p} + 1° acconto ${y}`, '06-30', 'inps'),
     r('acconto-tasse', `Imposta: 2° acconto ${y}`, '11-30', 'tasse'), r('acconto-inps', `INPS oltre il minimale: 2° acconto ${y}`, '11-30', 'inps')];
 }
-// Fatture attese: il compenso di un mese (Consegne -> Fatturazione) si fattura e si incassa il mese dopo.
+// Fatture attese: il compenso di un mese (Fatturazione) si fattura e si incassa il mese dopo.
 function ctnAtteso(comp, inc){
   const cur = todayISO().slice(0,7), c = fattCfg(), e = inc.get(comp) || { arrivo: 0, fc: 0 };
   return round2((comp <= cur ? fattTotal(comp) : c.auto + c.fisso) + (comp >= cur ? e.arrivo + (ctnConFc ? e.fc : 0) : 0));
@@ -7379,13 +7376,13 @@ function ctnAttese(st, n){
   for(let k = 0; k < n; k++){ const c = ymAdd(first, k); out.push(ctnFattAttesa(st, c, st.incassi[c]===c ? fattTotal(c) : ctnAtteso(c, inc))); }   // incassata nel mese stesso: conta solo il gia' consegnato
   return out;
 }
-// Prossima fattura con il totale che risulta adesso in Consegne -> Fatturazione (null se il mese non e' iniziato).
+// Prossima fattura con il totale che risulta adesso in Fatturazione (null se il mese non e' iniziato).
 function ctnProssima(st){
   const c = ctnProssimoMese(st);
   return st.mesi.length && c <= todayISO().slice(0,7) ? ctnFattAttesa(st, c, fattTotal(c)) : null;
 }
 const ctnPrevisione = st=>ctnCalc(st, ctnAttese(st, CTN_MESI_PREV)).mesi.filter(m=>m.prevista);
-// Confronto della fattura con il totale calcolato in Consegne -> Fatturazione per il mese di competenza.
+// Confronto della fattura con il totale calcolato in Fatturazione per il mese di competenza.
 function ctnConfronto(f){
   if(!f.competenza || (!fatture.has(f.competenza) && !fattRows(f.competenza).length)) return null;
   const atteso = fattTotal(f.competenza), diff = round2(f.lordo - (f.bollo || 0) - atteso);
@@ -8360,7 +8357,7 @@ const ctnAct = {
       ctnCifraNota = `Fatto: il Portafoglio in chiaro è stato tolto da ${r.pulite===1 ? 'una copia' : r.pulite+' copie'} di sicurezza.`;
     }catch(e){ ctnCifraNota = 'Copie di sicurezza non aggiornate: '+(e.message || e)+'.'; }
   },
-  fatturazione: c=>{ view = 'deliveries'; delTab = 'fatt'; fattMese = c; tableDetailCallId = null; setActiveTab('navDeliveries'); },
+  fatturazione: c=>{ view = 'fatt'; fattMese = c; tableDetailCallId = null; setActiveTab('navFatt'); },
   cancel: ()=>{ ctnNext(); return true; },
 };
 async function ctnRun(act, id){
@@ -14384,7 +14381,7 @@ function followUpBadge(dateStr, big){
   return `<span class="followup ${due?'due':'ok'}" style="${big?'display:inline-block;':''}">${label}</span>`;
 }
 
-const NAV_TABS = ['navAgenda','navContacts','navCall','navFollowup','navAppt','navProjects','navDeliveries','navMap','navForecast','navTable','navDashboard','navCtn','navSettings'];
+const NAV_TABS = ['navAgenda','navContacts','navCall','navFollowup','navAppt','navProjects','navDeliveries','navFatt','navMap','navForecast','navTable','navDashboard','navCtn','navSettings'];
 function setActiveTab(id){
   NAV_TABS.forEach(t=>document.getElementById(t).classList.toggle('active', t===id));
   const title = document.getElementById('topbarTitle');
@@ -14463,6 +14460,7 @@ document.getElementById('navSettings').addEventListener('click', goSettings);
 document.getElementById('navCtn').addEventListener('click', ()=>{ setDrawer(false); view='contenitori'; ctnPagina=''; tableDetailCallId=null; setActiveTab('navCtn'); renderMain(); });
 document.getElementById('navMap').addEventListener('click', ()=>{ view='map'; tableDetailCallId=null; mapReturn=null; setActiveTab('navMap'); renderMain(); });
 document.getElementById('navDeliveries').addEventListener('click', ()=>{ view='deliveries'; tableDetailCallId=null; delEdit=null; setActiveTab('navDeliveries'); renderMain(); });
+document.getElementById('navFatt').addEventListener('click', ()=>{ view='fatt'; tableDetailCallId=null; setActiveTab('navFatt'); renderMain(); });
 document.getElementById('main').addEventListener('click', onInviteClick, true);
 document.getElementById('main').addEventListener('click', onPortalFillClick);
 document.getElementById('main').addEventListener('click', onPortalGotoClick);

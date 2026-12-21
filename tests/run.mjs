@@ -418,7 +418,7 @@ await ctx.close();
 await page.evaluate(() => new Promise(r => navigator.geolocation.getCurrentPosition(r, r, { timeout: 5000 })));
 await test('telefono: nessuna pagina piu\' larga dello schermo', async () => {
   const bad = [];
-  const pages = [['agenda'], ['contenitori'], ['contactsList'], ['call'], ['detail', "selectedId='c1'"], ['projects'], ['projectDetail', "selectedProjectId='p1'"], ['forecast'], ['dashboard'], ['settings'], ['portal'], ['table'], ['appt'], ['followup'], ['dashboard', "dashboardDrilldown=null; dashboardSubView='report'"], ['map'], ['deliveries', "delTab='fatt'"], ['deliveries', "delTab='consegne'"], ['regali'], ['segnalati'], ['sop', "sopEdit={ id:'new', prefill:{}, back:{ view:'appt', tab:'navAppt' } }"], ['rete']];
+  const pages = [['agenda'], ['contenitori'], ['contactsList'], ['call'], ['detail', "selectedId='c1'"], ['projects'], ['projectDetail', "selectedProjectId='p1'"], ['forecast'], ['fatt'], ['dashboard'], ['settings'], ['portal'], ['table'], ['appt'], ['followup'], ['dashboard', "dashboardDrilldown=null; dashboardSubView='report'"], ['map'], ['deliveries', "delTab='fatt'"], ['deliveries', "delTab='consegne'"], ['regali'], ['segnalati'], ['sop', "sopEdit={ id:'new', prefill:{}, back:{ view:'appt', tab:'navAppt' } }"], ['rete']];
   for (const [v, extra] of pages) {
     await show_(page, v, extra || '');
     await settle(page);
@@ -1121,7 +1121,7 @@ await test('fatturazione provvigioni: compenso, margine, sposta mese, emessa, Ex
     ]);
   });
   await page.waitForFunction(() => (projects.find(p => p.id === 'p2').ordini || []).some(o => o.id === 'of3'));
-  let txt = await show_(page, 'deliveries', "delTab='fatt'; fattMese=null; fattMsg=''");
+  let txt = await show_(page, 'fatt', "fattMese=null; fattMsg=''");
   expect(/Fattura di/.test(txt) && /4800001[\s\S]*17\.270,53[\s\S]*4\.317,63/.test(txt), 'righe della commessa (ordini sommati, 25%):\n' + txt.slice(0, 1200));
   expect(/Bole, Tronsole o altri prodotti/.test(txt), 'manca l\'avviso sul margine da verificare');
   // margine 18% sulla commessa con Bole
@@ -1212,10 +1212,18 @@ await test('fatturazione provvigioni: compenso, margine, sposta mese, emessa, Ex
   // forniture dimenticate e riepilogo dell'anno
   await page.evaluate(m => { const p1 = projects.find(p => p.id === 'p1'); return db.collection('projects').doc('p1').update({ ordini: [...p1.ordini, { id: 'of5', data: m + '-10', numero: '9005', importo: 1000, consegnatoIl: m + '-12' }, { id: 'of6', data: m + '-01', numero: '9006', importo: 500, consegna: addDaysISO(todayISO(), -20) }] }); }, prev);
   await page.waitForFunction(() => projects.find(p => p.id === 'p1').ordini.some(o => o.id === 'of6'));
-  txt = await show_(page, 'deliveries', "delTab='fatt'; fattMese=null; fattYear=null");
+  // Fatturazione e' una voce di menu sua (sotto Commesse), non piu' una scheda di Consegne
+  await page.evaluate(() => { view = 'agenda'; renderMain(); });
+  await page.evaluate(() => document.getElementById('navFatt').click());   // sul telefono il menu sta nel cassetto
+  expect(await page.evaluate(() => view === 'fatt' && document.getElementById('navFatt').classList.contains('active')), 'la voce Fatturazione non apre la pagina');
+  expect(!(await show_(page, 'deliveries')).includes('Fatturazione') && !(await page.$('#delTabFatt')), 'Consegne ha ancora la scheda Fatturazione');
+  txt = await show_(page, 'fatt', "fattMese=null; fattYear=null");
+  // in cima il fatturato dell'anno con il grafico mese per mese, poi la fattura del mese
+  expect(txt.indexOf("Fatturato dell'anno") >= 0 && txt.indexOf("Fatturato dell'anno") < txt.indexOf('Fattura di'), 'il fatturato dell\'anno non e\' in cima:\n' + txt.slice(0, 600));
+  expect(await page.evaluate(() => { const c = document.querySelector('#main .fatt-chart'), h = document.querySelector('#main .fatt-head'); return !!(c && h && (c.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING)); }), 'il grafico mese per mese non e\' prima della fattura del mese');
   expect(/Forniture non fatturate \(2\)[\s\S]*9005[\s\S]*fuori dalla fattura emessa[\s\S]*9006[\s\S]*mai segnata come arrivata/.test(txt) || /Forniture non fatturate \(2\)[\s\S]*9006[\s\S]*9005/.test(txt), 'forniture non fatturate:\n' + txt.slice(txt.indexOf('Forniture non'), txt.indexOf('Forniture non') + 700));
-  expect(/Riepilogo dell'anno[\s\S]*Totale \d{4}[\s\S]*Provvigioni[\s\S]*Commesse fatturate/.test(txt), 'riepilogo dell\'anno mancante');
-  expect(/In arrivo nel \d{4}[\s\S]*da ordini confermati/.test(txt) && /Obiettivo \d{4}: provvigioni che coprono auto e compenso fisso \(42\.000,00\s€\)/.test(txt) && /dal forecast 12\.500,00/.test(txt), 'provvigioni in arrivo / obiettivo:\n' + txt.slice(txt.indexOf('Riepilogo'), txt.indexOf('Riepilogo') + 900));
+  expect(/Fatturato dell'anno[\s\S]*Totale \d{4}[\s\S]*Provvigioni[\s\S]*Commesse fatturate/.test(txt), 'riepilogo dell\'anno mancante');
+  expect(/In arrivo nel \d{4}[\s\S]*da ordini confermati/.test(txt) && /Obiettivo \d{4}: provvigioni che coprono auto e compenso fisso \(42\.000,00\s€\)/.test(txt) && /dal forecast 12\.500,00/.test(txt), 'provvigioni in arrivo / obiettivo:\n' + txt.slice(txt.indexOf("Fatturato dell'anno"), txt.indexOf("Fatturato dell'anno") + 900));
   const inc = await page.evaluate(() => { const m = fattIncoming(); let a = 0, f = 0; m.forEach(v => { a += v.arrivo; f += v.fc; }); return { a: Math.round(a * 100) / 100, f }; });
   expect(inc.a > 0 && inc.f === 12500, 'calcolo provvigioni in arrivo: ' + JSON.stringify(inc));
   await page.click('[data-fatt-move-here="p1|of5"]');
