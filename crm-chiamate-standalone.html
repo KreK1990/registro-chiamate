@@ -79,6 +79,18 @@ textarea{resize:vertical;min-height:60px;}
 .btn.secondary{background:transparent;color:var(--text);border-color:var(--border);}
 .btn.small{padding:6px 11px;font-size:12.5px;}
 .btn.block{width:100%;margin-top:8px;}
+/* Critica di design 2026-12-21: un solo pulsante pieno per pagina; gli strumenti secondari come link in una riga a parte,
+   l'eliminazione in fondo alla scheda con bordo rosso (non piu' il pulsante piu' in vista accanto a "Modifica"). */
+.tool-links{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin-top:10px;padding-top:8px;border-top:1px solid var(--border);font-size:13.5px;}
+.tool-links .tl-label{color:var(--muted);font-size:12.5px;margin-right:4px;}
+.link-btn{background:none;border:0;padding:7px 8px;min-height:34px;font:inherit;font-size:13.5px;color:var(--accent);cursor:pointer;border-radius:2px;text-decoration:underline;text-decoration-color:color-mix(in srgb, var(--accent) 35%, transparent);text-underline-offset:3px;}
+.link-btn:hover{text-decoration-color:currentColor;background:var(--accent-soft);}
+.link-btn .n{display:inline-block;min-width:18px;padding:0 5px;margin-left:3px;border-radius:9px;background:var(--brand-yellow);color:#1A1A1A;font-size:11.5px;font-weight:700;text-align:center;text-decoration:none;}
+.danger-zone{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:18px 0 8px;padding:12px 0 4px;border-top:1px solid var(--border);}
+.danger-zone .dz-q{color:var(--danger);font-size:13.5px;font-weight:600;}
+.btn.danger-outline{background:transparent;color:var(--danger);border-color:var(--danger);}
+.btn.danger-fill{background:var(--danger);border-color:var(--danger);color:#fff;}
+.jump-act{display:none;}
 .contact-list{overflow-y:auto;flex:1;}
 .contact-item{padding:12px 18px;border-bottom:1px solid var(--border);cursor:pointer;border-left:3px solid transparent;transition:background .1s,border-color .1s;}
 .contact-item:hover{background:var(--accent-soft);}
@@ -86,6 +98,10 @@ textarea{resize:vertical;min-height:60px;}
 .contact-item .name{font-weight:600;font-size:14px;}
 .contact-item .sub{font-size:12px;color:var(--muted);margin-top:2px;}
 .empty{color:var(--muted);padding:16px;font-size:14px;font-style:italic;}
+/* Sezione vuota: una riga sola, non alta quanto una piena (critica 2026-12-21) */
+.card.card-quiet{padding-top:10px;padding-bottom:10px;}
+.card.card-quiet h3{display:inline;margin:0;font-size:15px;color:var(--muted);}
+.card.card-quiet .empty{display:inline;padding:0 0 0 8px;font-size:13px;}
 .card{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:20px;margin-bottom:18px;}
 .field-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;}
 label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;letter-spacing:.2px;}
@@ -256,7 +272,6 @@ body.ctn-on .topbar .topbar-title{color:var(--on-ctn);}
 body.ctn-on .topbar .menu-btn{background:var(--panel);}
 #ctnRoot h3{color:var(--accent);}
 #ctnRoot .ctn-title{margin:-28px -32px 20px;padding:14px 32px;background:var(--accent);color:var(--on-accent);}
-#ctnRoot .fc-tile:nth-child(2){border-top:1px solid var(--border);}
 body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);background:var(--panel);border:1px solid var(--border);margin-bottom:18px;}
 .ctn-resta{background:var(--accent);color:var(--on-accent);padding:22px 24px;display:flex;flex-direction:column;justify-content:center;gap:4px;font-size:13.5px;}
@@ -388,7 +403,11 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .followup.due{background:#F8E1DF;color:var(--danger);border-color:var(--danger);}
 :root[data-theme="dark"] .followup.due{background:#3E1F1C;}
 .custom-row{margin-top:6px;}
-.nav{display:flex;flex-wrap:wrap;gap:4px;padding:2px 18px 0;border-bottom:1px solid var(--border);}
+.nav{display:block;padding:2px 18px 6px;border-bottom:1px solid var(--border);}
+.nav-group{display:flex;flex-wrap:wrap;gap:0 4px;}
+.nav-h{flex-basis:100%;margin:8px 0 0;font-size:10.5px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);}
+.nav button.nav-ctn:not(.active){color:var(--ctn);}
+.head-actions .btn.notif-state, .head-actions .btn.notif-state:hover{opacity:1;background:transparent;border-color:transparent;color:var(--muted);cursor:default;text-align:left;padding-left:0;}
 .nav button{flex:1 1 30%;padding:10px 4px;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font-size:12px;font-family:var(--sans);cursor:pointer;font-weight:500;letter-spacing:.1px;margin-bottom:-1px;transition:color .15s,border-color .15s;white-space:nowrap;}
 .nav button{position:relative;}
 .nav-badge{position:absolute;top:2px;right:4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--danger);color:#fff;font-size:9.5px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1;font-family:var(--sans);}
@@ -402,6 +421,10 @@ table.calls-table th{color:var(--muted);font-weight:600;background:var(--accent-
 table.calls-table tr:last-child td{border-bottom:none;}
 table.calls-table tbody tr[data-call-id]:hover{background:var(--accent-soft);}
 .table-wrap{overflow-x:auto;}
+/* Tabelle che sul telefono diventano schede (critica 2026-12-21): .st-main riga principale, .st-phone riassunto solo
+   sul telefono, .st-desk solo sul PC, .st-end / .st-end2 a destra. */
+.stack-table .st-phone{display:none;}
+.table-filters{grid-template-columns:2fr 1fr 1fr 1fr;}
 .subnav{display:flex;gap:8px;margin-bottom:16px;}
 .subnav button{padding:6px 13px;border-radius:5px;border:1px solid var(--border);background:transparent;color:var(--muted);font-size:12.5px;font-family:var(--sans);cursor:pointer;font-weight:500;}
 .subnav button.active{background:var(--text);color:var(--bg);border-color:var(--text);}
@@ -482,10 +505,14 @@ table.calls-table tbody tr[data-call-id]:hover{background:var(--accent-soft);}
 .budget-msg.ok{color:var(--success,#2e7d32);font-weight:600;}
 .backup-list{margin-top:10px;max-width:640px;}
 .backup-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:14px;}
-.fc-tile:nth-child(2){border-top:3px solid var(--brand-yellow);}
 .fc-label{font-size:12px;color:var(--muted);}
 .fc-value{font-family:var(--serif);font-size:22px;font-weight:700;color:var(--accent);margin-top:2px;}
 .fc-note{font-size:11.5px;color:var(--muted);margin-top:2px;}
+/* Report: schede piu' basse, gli zeri in grigio (critica 2026-12-21) */
+.fc-tiles.compact{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
+.fc-tiles.compact .fc-tile{padding:9px 12px;}
+.fc-tiles.compact .fc-value{font-size:20px;}
+.fc-tile.is-zero .fc-value{color:var(--muted);font-weight:400;}
 .fc-q-row{display:grid;grid-template-columns:minmax(170px,230px) 1fr auto;gap:4px 12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);}
 .fc-q-row:last-child{border-bottom:none;}
 .fc-q-label{font-size:13.5px;font-weight:600;}
@@ -826,6 +853,7 @@ tr.proj-won td:first-child{box-shadow:inset 4px 0 0 var(--brand-yellow);}
 .timeline .ph-date input{width:auto;}
 .timeline .ph-extra{grid-area:extra;background:var(--bg);padding:8px 10px;border-radius:2px;}
 .timeline .ph-files + .ph-extra{grid-area:auto;grid-column:2 / -1;}   /* sotto i file della fase, non sopra */
+.timeline .ph-later-hint{display:none;}
 .part-row{display:grid;grid-template-columns:1fr 230px auto;grid-template-areas:"contact role del";gap:8px;margin-bottom:8px;}
 .part-row .part-contact{grid-area:contact;}
 .part-row .part-role{grid-area:role;}
@@ -979,7 +1007,10 @@ h2{color:var(--accent);font-weight:800;}
   body.drawer-open .drawer-backdrop{opacity:1;pointer-events:auto;}
   .sidebar-head{position:relative;}
   .drawer-close{display:block;position:absolute;top:12px;right:10px;width:38px;height:38px;border:none;background:transparent;color:var(--muted);font-size:28px;line-height:1;cursor:pointer;}
-  .nav{flex-direction:column;flex-wrap:nowrap;gap:0;padding:6px 0;}
+  .nav{padding:0 0 6px;}
+  .nav-group{display:block;}
+  .nav-group button{display:block;width:100%;}
+  .nav-h{padding:10px 18px 2px;margin:0;}
   .nav button{flex:none;text-align:left;padding:13px 18px;font-size:15px;margin:0;border-bottom:none;border-left:3px solid transparent;}
   .nav button.active{border-left-color:var(--brand-yellow);background:var(--accent-soft);}
   .nav button .nav-badge{top:50%;right:16px;transform:translateY(-50%);}
@@ -996,6 +1027,26 @@ h2{color:var(--accent);font-weight:800;}
   .day-group{margin-bottom:16px;}
   .subnav{margin-bottom:12px;flex-wrap:wrap;}
   .top-actions{margin-bottom:8px;}
+  .fc-tiles.compact{grid-template-columns:1fr 1fr;gap:6px;}
+  /* Timeline sul telefono (critica 2026-12-21): aperta solo la fase da fare; le altre senza data si aprono toccandole */
+  .ph-drop-hint{display:none;}
+  .timeline li.later:not(.open){padding:5px 0;cursor:pointer;}
+  .timeline li.later:not(.open) .ph-date, .timeline li.later:not(.open) .ph-files{display:none;}
+  .timeline li.later:not(.open) .ph-later-hint{display:block;font-size:11.5px;color:var(--muted);}
+  .fc-tiles.compact .fc-tile{padding:7px 10px;}
+  .fc-tiles.compact .fc-value{font-size:17px;}
+  .stack-table, .stack-table tbody{display:block;}
+  .stack-table thead{display:none;}
+  .stack-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;row-gap:2px;padding:9px 2px;border-bottom:1px solid var(--border);}
+  .stack-table td{display:block;padding:0 !important;border:0 !important;grid-column:1;font-size:13px;color:var(--muted);white-space:normal !important;}
+  .stack-table td.st-main{font-size:14.5px;font-weight:600;color:var(--text);}
+  .stack-table td.st-end{grid-column:2;grid-row:1;text-align:right;color:var(--text);}
+  .stack-table td.st-end2{grid-column:2;grid-row:2;text-align:right;color:var(--text);}
+  .stack-table .st-phone{display:block;}
+  .stack-table .st-desk{display:none;}
+  .table-filters{grid-template-columns:1fr 1fr 1fr !important;}
+  .table-filters > :first-child{grid-column:1 / -1;}
+  .jump-act{display:inline-block;}
   .page-bar.stuck{top:-12px;margin:-12px -12px 8px;padding:8px 12px;}
   .rete-graph{height:420px;}
   .gift-row{grid-template-columns:minmax(0,1fr) auto;}
@@ -1107,27 +1158,31 @@ h2{color:var(--accent);font-weight:800;}
         <div class="user-line" id="userLine"></div>
         <div class="head-actions" style="margin-top:10px;">
           <button class="btn secondary" id="notifBtn">Attiva notifiche</button>
-          <button class="btn ctn-nav hidden" id="navCtn">Portafoglio</button>
         </div>
         <div class="head-actions">
           <button class="btn secondary" id="calLinkBtn">Link calendario</button>
           <button class="btn secondary" id="logoutBtn">Esci</button>
         </div>
       </div>
-      <div class="nav">
-        <button id="navAgenda" class="active">Oggi<span id="mailBadge" class="nav-badge hidden"></span></button>
-        <button id="navContacts">Contatti</button>
-        <button id="navCall">Attività</button>
-        <button id="navFollowup">Follow-up<span id="fuBadge" class="nav-badge hidden"></span></button>
-        <button id="navAppt">Appuntamenti</button>
-        <button id="navTable">Tabella attività</button>
-        <button id="navProjects">Progetti</button>
-        <button id="navDeliveries">Consegne<span id="delBadge" class="nav-badge hidden"></span></button>
-        <button id="navMap">Mappa</button>
-        <button id="navForecast">Forecast</button>
-        <button id="navDashboard">Dashboard</button>
-        <button id="navSettings">Impostazioni</button>
-      </div>
+      <nav class="nav" aria-label="Sezioni">
+        <div class="nav-group"><div class="nav-h">Giornata</div>
+          <button id="navAgenda" class="active">Oggi<span id="mailBadge" class="nav-badge hidden"></span></button>
+          <button id="navContacts">Contatti</button>
+          <button id="navCall">Attività</button>
+          <button id="navFollowup">Follow-up<span id="fuBadge" class="nav-badge hidden"></span></button>
+          <button id="navAppt">Appuntamenti</button></div>
+        <div class="nav-group"><div class="nav-h">Commesse</div>
+          <button id="navProjects">Progetti</button>
+          <button id="navDeliveries">Consegne<span id="delBadge" class="nav-badge hidden"></span></button>
+          <button id="navMap">Mappa</button>
+          <button id="navForecast">Forecast</button></div>
+        <div class="nav-group"><div class="nav-h">Analisi</div>
+          <button id="navTable">Tabella attività</button>
+          <button id="navDashboard">Dashboard</button></div>
+        <div class="nav-group"><div class="nav-h">Personale</div>
+          <button id="navCtn" class="nav-ctn hidden">Portafoglio</button>
+          <button id="navSettings">Impostazioni</button></div>
+      </nav>
       <div class="sidebar-today" id="sidebarToday"></div>
     </div>
     <div class="main-col">
@@ -1452,12 +1507,14 @@ function contactsListView(){
     </div>
     <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
       <button class="btn" id="newContactBtn">+ Nuovo contatto</button>
-      <button class="btn secondary" id="exportXlsBtn">⬇ Esporta tutto (Excel)</button>
-      <button class="btn secondary" id="reteBtn">Rete di collaborazioni</button>
-      <button class="btn secondary" id="giftBtn">Regali di Natale</button>
-      <button class="btn secondary" id="prosBtn" title="Cerca sul web gli studi della zona non ancora in rubrica">Studi sul territorio${(()=>{ const n = prosNameTodo().length; return n ? ` (${n} nomi da confermare)` : ''; })()}</button>
-      <button class="btn secondary" id="noMeetBtn">Mai incontrati (${neverMet().length})</button>
-      <button class="btn secondary" id="dupsBtn">Possibili doppioni${(()=>{ const n = dupGroups().length; return n ? ` (${n})` : ''; })()}</button>
+    </div>
+    <div class="tool-links"><span class="tl-label">Strumenti:</span>
+      ${(()=>{ const n = dupGroups().length; return n ? `<button class="link-btn" id="dupsBtn">Possibili doppioni<span class="n">${n}</span></button>` : ''; })()}
+      <button class="link-btn" id="noMeetBtn">Mai incontrati (${neverMet().length})</button>
+      <button class="link-btn" id="reteBtn">Rete di collaborazioni</button>
+      <button class="link-btn" id="prosBtn" title="Cerca sul web gli studi della zona non ancora in rubrica">Studi sul territorio${(()=>{ const n = prosNameTodo().length; return n ? `<span class="n">${n}</span>` : ''; })()}</button>
+      <button class="link-btn" id="giftBtn">Regali di Natale</button>
+      <button class="link-btn" id="exportXlsBtn">Esporta tutto in Excel</button>
     </div>
   </div>`;
   const listHtml = filtered.length===0 ? '<div class="empty">Nessun contatto trovato.</div>' : filtered.map(c=>{
@@ -1664,16 +1721,10 @@ function renderMain(){
       <div class="top-actions" style="justify-content:space-between;">
         <button class="btn secondary small" id="backToContactsBtn">← Torna ai contatti</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-          ${confirmDeleteId===c.id ? `
-            <span style="color:var(--danger);font-size:13px;font-weight:600;align-self:center;">Eliminare definitivamente ${esc(fullName(c))}?</span>
-            <button class="btn small" id="confirmDeleteBtn" style="background:var(--danger);color:#fff;">Sì, elimina</button>
-            <button class="btn secondary small" id="cancelDeleteBtn">Annulla</button>
-          ` : `
+            <button class="btn small jump-act" id="jumpActBtn">Registra un'attività</button>
             ${isOff(c) ? '' : '<button class="btn secondary small" id="offBtn">Spegni contatto</button>'}
             <button class="btn secondary small" id="mergeBtn">Unisci con…</button>
             <button class="btn secondary small" id="editBtn">Modifica contatto</button>
-            <button class="btn small" id="deleteBtn" style="background:var(--danger);color:#fff;">Elimina contatto</button>
-          `}
         </div>
       </div>
       ${contactOffHtml(c)}${mergeFormHtml(c)}
@@ -1698,13 +1749,14 @@ function renderMain(){
       ${contactPortalHtml(c)}
       <div class="card">
         <h3>Storico attività (${myCalls.length})</h3>
-        ${myCalls.length? `<div class="table-wrap"><table class="calls-table">
+        ${myCalls.length? `<div class="table-wrap"><table class="calls-table stack-table">
           <thead><tr><th>Data</th><th>Esito</th><th>Progetto</th><th>Note</th></tr></thead>
           <tbody>${myCalls.map(k=>`<tr data-call-id="${k.id}" class="${isApptCall(k)?'row-appt':''}" style="cursor:pointer;">
-            <td>${fmtDate(k.data)}</td>
-            <td>${esitoCell(k)}</td>
-            <td>${esc(k.progetto||'—')}</td>
-            <td>${esc(k.note||'—')}</td>
+            <td class="st-main">${fmtDate(k.data)}</td>
+            <td class="st-end">${esitoCell(k)}</td>
+            <td class="st-phone">${[k.progetto, k.note].filter(Boolean).map(esc).join(' · ')}</td>
+            <td class="st-desk">${esc(k.progetto||'—')}</td>
+            <td class="st-desk">${esc(k.note||'—')}</td>
           </tr>`).join('')}</tbody>
         </table></div>` : '<div class="empty">Nessuna attività registrata.</div>'}
       </div>
@@ -1750,7 +1802,8 @@ function renderMain(){
         </div>
         ${fuQuickHtml('callFollowUpDate', 'callFollowUpTime')}
         <button class="btn block" id="saveCallBtn">Salva telefonata</button>
-      </div>`;
+      </div>
+      ${dangerZoneHtml(confirmDeleteId===c.id, `Eliminare definitivamente ${esc(fullName(c))}?`, 'deleteBtn', 'Elimina contatto', 'confirmDeleteBtn', 'cancelDeleteBtn')}`;
     bindActForm({ prefix:'call', date:'callDate', fuDate:'callFollowUpDate', fuTime:'callFollowUpTime', saveBtn:'saveCallBtn', phoneSave: saveCall, contactId: ()=>selectedId, done: ()=>actDone() });
     bindAutoFollowUp('callEsito', 'callFollowUpDate', 'callFollowUpTime', 'callDate');
     bindContactOff(c);
@@ -1770,11 +1823,13 @@ function renderMain(){
       document.getElementById('callApptWrap').classList.toggle('hidden', !e.target.checked);
     });
     document.getElementById('backToContactsBtn').addEventListener('click', ()=>{ view='contactsList'; selectedId=null; renderMain(); });
+    document.getElementById('editBtn').addEventListener('click', ()=>{ view='new'; window.__editing=c; renderMain(); });
+    document.getElementById('jumpActBtn').addEventListener('click', ()=>document.getElementById('actFormCard').scrollIntoView({ behavior:'smooth', block:'start' }));
     if(confirmDeleteId===c.id){
       document.getElementById('confirmDeleteBtn').addEventListener('click', ()=>deleteContact(c));
       document.getElementById('cancelDeleteBtn').addEventListener('click', ()=>{ confirmDeleteId=null; renderMain(); });
+      document.getElementById('confirmDeleteBtn').scrollIntoView({ block:'center' });
     } else {
-      document.getElementById('editBtn').addEventListener('click', ()=>{ view='new'; window.__editing=c; renderMain(); });
       document.getElementById('deleteBtn').addEventListener('click', ()=>{ confirmDeleteId=c.id; renderMain(); });
     }
     return;
@@ -4092,7 +4147,7 @@ function zoneCardHtml(){
     <div class="zone-origins"><button type="button" class="btn small" data-zone-here>Dove sono ora</button>${zoneOriginsHtml()}</div>
     <div class="zone-search"><input id="zonePlace" placeholder="oppure vicino a… (es. Settimo Torinese)" autocomplete="off"><button type="button" class="btn secondary small" data-zone-place>Cerca</button></div>
     <div class="zone-opts"><span>Raggio ${[5, 10, 20].map(r=>`<button type="button" class="btn small ${z.radius===r ? '' : 'secondary'}" data-zone-radius="${r}">${r} km</button>`).join('')}</span>
-      <span>Tappe ${[5, 8, 12].map(n=>`<button type="button" class="btn small ${z.max===n ? '' : 'secondary'}" data-zone-max="${n}">${n}</button>`).join('')}</span></div>
+      <span>Tappe al massimo ${[5, 8, 12].map(n=>`<button type="button" class="btn small ${z.max===n ? '' : 'secondary'}" data-zone-max="${n}">${n}</button>`).join('')}</span></div>
     ${z.busy ? `<div class="fc-note" style="margin-top:8px;">${esc(z.busy)}</div>` : ''}
     ${z.err ? `<div class="fc-note" style="margin-top:8px;color:var(--danger);">${esc(z.err)}</div>` : ''}
     ${body}
@@ -4548,7 +4603,7 @@ async function migrateActivities(){
       await b.commit();
     }
     saveSettings({ attivitaV2: todayISO() });
-    showNotice(`Attività aggiornate: ${todo.length} incontri passati ora sono attività a sé, separate dalle telefonate.${safe && safe.date ? ` Copia dei dati di prima: ${backupLabel(safe.date)} (Impostazioni → Backup).` : ''} <button class="btn secondary small" id="noticeClose">Chiudi</button>`);
+    showNotice(`Attività aggiornate: ${todo.length===1 ? 'un incontro passato ora è un\'attività' : todo.length+' incontri passati ora sono attività'} a sé, separate dalle telefonate.${safe && safe.date ? ` Copia dei dati di prima: ${backupLabel(safe.date)} (Impostazioni → Backup).` : ''} <button class="btn secondary small" id="noticeClose">Chiudi</button>`);
   }catch(e){ console.warn('Conversione delle attività non riuscita', e); }
   activitiesMigrating = false;
 }
@@ -5371,7 +5426,7 @@ function repSalesRows(d){
 function reportView(){
   if(!rep) repSetPeriod('week');
   const d = repData();
-  const tile = (label, value, note)=>`<div class="fc-tile"><div class="fc-label">${label}</div><div class="fc-value">${value}</div>${note ? `<div class="fc-note">${note}</div>` : ''}</div>`;
+  const tile = (label, value, note)=>`<div class="fc-tile ${value ? '' : 'is-zero'}"><div class="fc-label">${label}</div><div class="fc-value">${value}</div>${note && value ? `<div class="fc-note">${note}</div>` : ''}</div>`;
   const noteItem = it=>{ const k = it.k, inc = !rep.exclude.includes(k.id);
     return `<div class="rep-note ${inc ? '' : 'off'}">
       <label class="rep-note-head"><input type="checkbox" data-rep-inc="${k.id}" ${inc ? 'checked' : ''}> <strong>${esc(fullName(it.c))}</strong> <span class="fc-note">${esc(repActLabel(k))}</span></label>
@@ -5392,13 +5447,13 @@ function reportView(){
       <div class="fc-note">Rivedi le note, togli quelle che non servono, aggiungi un commento e salva il PDF: resta nell'app e lo puoi condividere.</div>
     </div>
     <div class="card"><h3>Attività</h3>
-      <div class="fc-tiles">
+      <div class="fc-tiles compact">
         ${tile('Telefonate', d.phone.length, `${d.reached} clienti raggiunti`)}
         ${tile('Appuntamenti fissati', d.appts.length, d.phone.length ? `${Math.round(d.appts.length * 100 / d.phone.length)}% delle telefonate` : '')}
         ${tile('Incontri svolti', d.meets.length, d.sopN ? `+ ${d.sopN} sopralluoghi` : '')}
         ${tile('Mail inviate', d.mails.length, '')}
       </div>
-      <div class="fc-tiles" style="margin-top:10px;">
+      <div class="fc-tiles compact" style="margin-top:8px;">
         ${tile('Nuove richieste', d.ev.richiesta.length, '')}
         ${tile('Offerte presentate', d.ev.offerta.length, fmtEuro(d.ev.offerta.reduce((s,p)=>s+(Number(p.importoOfferta)||0), 0)))}
         ${tile('Conferme d\'ordine', d.ev.conferma.length, fmtEuro(d.ev.conferma.reduce((s,p)=>s+(Number(projectAmount(p))||0), 0)))}
@@ -9210,7 +9265,7 @@ function segContactHtml(c){
   const mine = segSorted(segnalazioni.filter(s=>s.contactId===c.id && segOpen(s)));
   return `<div class="card" id="segCard"><h3>Cantieri segnalati${mine.length ? ` (${mine.length})` : ''}</h3>
     ${mine.map(s=>`<div class="seg-mini"><span class="name-link" data-seg-goto="${s.id}">${esc(segTitle(s))}</span><span class="fc-note"> · segnalato il ${fmtDate(s.il)}${s.ricontattaIl ? ' · ricontattare il '+fmtDate(s.ricontattaIl) : ''}</span></div>`).join('')}
-    ${mine.length ? '' : '<div class="fc-note">Un lavoro che ti ha accennato e che non e\' ancora un progetto.</div>'}
+    ${mine.length ? '' : '<div class="fc-note">Un lavoro che ti ha accennato e che non è ancora un progetto.</div>'}
     <div style="margin-top:8px;"><button class="btn secondary small" data-seg-new-for="${c.id}">+ Cantiere segnalato</button></div></div>`;
 }
 function segTodoRows(){ return segDue().map(s=>segRowHtml(s, { call: true, snooze: true, compact: true })).join(''); }
@@ -11795,9 +11850,11 @@ function projectsListView(){
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
         <button class="btn" id="newProjectBtn">+ Nuovo progetto</button>
         <button class="btn secondary" id="orderPdfBtn" title="Legge la conferma d'ordine e apre il progetto con l'ordine già compilato">Ordine da PDF</button>
-        <button class="btn secondary" id="portalBtn" title="Analizza il PDF dei cantieri scaricato dal portale">Cantieri dal portale</button>
-        <button class="btn secondary" id="avzBtn" title="Commesse aperte con le note su a che punto siamo">Avanzamento progetti</button>
-        <button class="btn secondary" id="segBtn" title="Lavori accennati dai clienti, non ancora progetti">Cantieri segnalati (${segnalazioni.filter(segOpen).length})</button>
+      </div>
+      <div class="tool-links"><span class="tl-label">Strumenti:</span>
+        <button class="link-btn" id="segBtn" title="Lavori accennati dai clienti, non ancora progetti">Cantieri segnalati${(()=>{ const n = segnalazioni.filter(segOpen).length; return n ? `<span class="n">${n}</span>` : ' (0)'; })()}</button>
+        <button class="link-btn" id="portalBtn" title="Analizza il PDF dei cantieri scaricato dal portale">Cantieri dal portale</button>
+        <button class="link-btn" id="avzBtn" title="Commesse aperte con le note su a che punto siamo">Avanzamento progetti</button>
       </div>
     </div>
     <div id="projList">${projectsListHtml()}</div>`;
@@ -11943,16 +12000,13 @@ function projectDetailView(){
   const linked = calls.filter(k=>(k.progetti||[]).includes(p.id)).sort((a,b)=>(b.appuntamento||b.data||'').localeCompare(a.appuntamento||a.data||''));
   const today = todayISO();
   const deliberatoDaConfermare = f.confermaOrdine && p.importoDeliberato==null;
+  // la fase da fare adesso: la prima senza data dopo l'ultima fatta (sul telefono le altre senza data restano chiuse)
+  const phLast = PROJECT_PHASES.reduce((m, ph, i)=>f[ph.key] ? i : m, -1), phNext = PROJECT_PHASES.findIndex((ph, i)=>i > phLast && !f[ph.key]);
   return `<div class="top-actions" style="justify-content:space-between;">
       <button class="btn secondary small" id="projBackBtn">← Progetti</button>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        ${confirmDeleteProjectId===p.id ? `
-          <span style="color:var(--danger);font-size:13px;font-weight:600;align-self:center;">Eliminare il progetto ${esc(p.codice)}?</span>
-          <button class="btn small" id="projDeleteConfirmBtn" style="background:var(--danger);border-color:var(--danger);color:#fff;">Sì, elimina</button>
-          <button class="btn secondary small" id="projDeleteCancelBtn">Annulla</button>` : `
           ${!isLost(p) && !isWon(p) && loseFormProjectId!==p.id ? '<button class="btn secondary small" id="projLoseBtn">Segna come persa</button>' : ''}
           <button class="btn secondary small" id="projEditBtn">Modifica</button>
-          <button class="btn small" id="projDeleteBtn" style="background:var(--danger);border-color:var(--danger);color:#fff;">Elimina</button>`}
       </div>
     </div>
     ${loseFormProjectId===p.id ? `<div class="card" style="border-color:var(--muted);">
@@ -12020,9 +12074,9 @@ function projectDetailView(){
     <div class="card">
       <h3>Fasi del progetto</h3>
       <ol class="timeline">
-        ${PROJECT_PHASES.map(ph=>{ const d = f[ph.key] || ''; return `<li class="${d ? (d>today ? 'planned' : 'done') : ''}" ${PHASE_FILES.includes(ph.key) && storageAvailable() ? `data-phase-drop="${p.id}|${ph.key}"` : ''}${ph.key==='offertaPresentata' ? ` data-offer-mail="${p.id}"` : ''}>
+        ${PROJECT_PHASES.map((ph, i)=>{ const d = f[ph.key] || ''; return `<li class="${d ? (d>today ? 'planned' : 'done') : i===phNext ? 'next' : 'later'}" ${PHASE_FILES.includes(ph.key) && storageAvailable() ? `data-phase-drop="${p.id}|${ph.key}"` : ''}${ph.key==='offertaPresentata' ? ` data-offer-mail="${p.id}"` : ''}>
           <span class="dot"></span>
-          <div><div class="ph-label">${esc(ph.label)}</div>${ph.owner ? `<div class="ph-owner">a cura di ${esc(ph.owner)}</div>` : ''}${d && d>today ? '<div class="ph-owner">prevista</div>' : ''}</div>
+          <div><div class="ph-label">${esc(ph.label)}</div>${ph.owner ? `<div class="ph-owner">a cura di ${esc(ph.owner)}</div>` : ''}${d && d>today ? '<div class="ph-owner">prevista</div>' : ''}${d ? '' : '<div class="ph-later-hint">tocca per inserire la data</div>'}</div>
           <div class="ph-date"><input type="date" data-phase="${ph.key}" value="${d}">${d ? '' : `<button class="btn secondary small" data-phase-today="${ph.key}">Oggi</button>`}<button class="btn small hidden" data-phase-ok="${ph.key}">${ph.key==='offertaPresentata' ? 'Consegnata' : 'Conferma'}</button></div>
           ${phaseFilesHtml(p, ph.key)}${ph.key==='offertaPresentata' ? offerMailHtml(p) : ''}
           ${ph.key==='confermaOrdine' && d ? `<div class="ph-extra">
@@ -12051,7 +12105,14 @@ function projectDetailView(){
         <div style="font-weight:600;font-size:14px;margin-top:4px;">${esc(fullName(c))}</div>
         ${k.noteIncontro||k.note ? `<div style="font-size:13px;color:var(--muted);">${esc(k.noteIncontro||k.note)}</div>` : ''}
       </div>`; }).join('') : '<div class="empty">Nessuna chiamata o incontro collegato. Quando registri una chiamata o un appuntamento puoi indicare questo progetto.</div>'}
-    </div>`;
+    </div>
+    ${dangerZoneHtml(confirmDeleteProjectId===p.id, `Eliminare il progetto ${esc(p.codice)}?`, 'projDeleteBtn', 'Elimina progetto', 'projDeleteConfirmBtn', 'projDeleteCancelBtn')}`;
+}
+// Eliminazione in fondo alla scheda: prima il pulsante con bordo rosso, poi la domanda con "Sì, elimina" e "Annulla".
+function dangerZoneHtml(asking, question, delId, delLabel, yesId, noId){
+  return `<div class="danger-zone">${asking
+    ? `<span class="dz-q" role="alert">${question}</span><span style="display:flex;gap:8px;"><button class="btn small danger-fill" id="${yesId}">Sì, elimina</button><button class="btn secondary small" id="${noId}">Annulla</button></span>`
+    : `<span class="fc-note">Non si può annullare.</span><button class="btn small danger-outline" id="${delId}">${delLabel}</button>`}</div>`;
 }
 // ---- ordini e consegne del progetto ----
 function orderFormHtml(o, info){
@@ -12177,6 +12238,7 @@ function bindProjectDetail(){
   document.getElementById('projEditBtn')?.addEventListener('click', ()=>{ window.__editingProject = { ...p }; view = 'projectForm'; renderMain(); });
   document.getElementById('projDeleteBtn')?.addEventListener('click', ()=>{ confirmDeleteProjectId = p.id; renderMain(); });
   document.getElementById('projDeleteCancelBtn')?.addEventListener('click', ()=>{ confirmDeleteProjectId = null; renderMain(); });
+  document.getElementById('projDeleteConfirmBtn')?.scrollIntoView({ block:'center' });
   document.getElementById('projDeleteConfirmBtn')?.addEventListener('click', async ()=>{
     try{ await db.collection('projects').doc(p.id).delete(); confirmDeleteProjectId = null; selectedProjectId = null; view = 'projects'; renderMain(); }catch(e){ fail(e); }
   });
@@ -12264,14 +12326,15 @@ function contactProjectsHtml(c){
       <h3 style="margin:0;">Progetti (${list.length})</h3>
       <button class="btn secondary small" id="newProjectForContactBtn">+ Nuovo progetto</button>
     </div>
-    ${list.length ? `<div class="table-wrap"><table class="calls-table">
+    ${list.length ? `<div class="table-wrap"><table class="calls-table stack-table">
       <thead><tr><th>ID</th><th>Progetto</th><th>Ruolo</th><th>Fase</th><th>Importo</th></tr></thead>
       <tbody>${list.map(p=>`<tr data-project-id="${p.id}" class="${projectStateClass(p)}" style="cursor:pointer;">
-        <td style="font-family:var(--mono);">${esc(p.codice||'')}</td>
-        <td>${esc(p.nome||'—')}${p.citta ? `<div style="font-size:11.5px;color:var(--muted);">${esc(p.citta)}</div>` : ''}</td>
-        <td>${esc(((p.partecipanti||[]).find(x=>x.contactId===c.id)||{}).ruolo||'')}</td>
-        <td>${phaseBadge(p)}</td>
-        <td style="white-space:nowrap;">${fmtEuro(projectAmount(p))}</td>
+        <td class="st-desk" style="font-family:var(--mono);">${esc(p.codice||'')}</td>
+        <td class="st-main">${esc(p.nome||'—')}${p.citta ? `<div style="font-size:11.5px;color:var(--muted);font-weight:400;">${esc(p.citta)}</div>` : ''}</td>
+        <td class="st-phone">${[p.codice, ((p.partecipanti||[]).find(x=>x.contactId===c.id)||{}).ruolo].filter(Boolean).map(esc).join(' · ')}</td>
+        <td class="st-desk">${esc(((p.partecipanti||[]).find(x=>x.contactId===c.id)||{}).ruolo||'')}</td>
+        <td class="st-end">${phaseBadge(p)}</td>
+        <td class="st-end2" style="white-space:nowrap;">${fmtEuro(projectAmount(p))}</td>
       </tr>`).join('')}</tbody>
     </table></div>` : '<div class="empty" style="padding:4px 0;">Nessun progetto collegato.</div>'}
   </div>`;
@@ -13564,21 +13627,21 @@ function agendaView(){
   return `
     <h2 style="margin-bottom:4px;">Agenda</h2>
     <div style="color:var(--muted);font-size:13px;margin-bottom:18px;">${todayLabel}</div>
-    <div class="card">
+    <div class="card ${todayAppts.length + todaySops.length ? '' : 'card-quiet'}">
       <h3>Appuntamenti di oggi (${todayAppts.length + todaySops.length})</h3>
       ${todayAppts.length || !todaySops.length ? apptHtml : ''}${todaySops.map(sopDayRow).join('')}
     </div>
     ${reportReminderHtml()}
     ${meetToRegisterCardHtml()}
     ${pendingMailsCardHtml()}
-    <div class="card">
+    <div class="card ${fuList.length ? '' : 'card-quiet'}">
       <h3>Follow-up da fare${dueFU.length?` (${dueFU.length} scaduti)`:''}</h3>
       ${fuHtml}
     </div>
+    ${todoCardHtml()}
     ${zoneCardHtml()}
     ${waitingCardHtml()}
     ${forecastReviewHtml()}
-    ${todoCardHtml()}
     ${aiCardHtml()}
     ${completeCardHtml()}`;
 }
@@ -13762,7 +13825,7 @@ const ESITO_OPTS = ['Interessato','Da richiamare','Appuntamento fissato','Non in
 function tableFilterBar(byId){
   const professioni = [...new Set(contacts.map(c=>c.professione).filter(Boolean))].sort();
   return `<div class="card" style="padding:14px 16px;">
-    <div class="field-row" style="grid-template-columns:2fr 1fr 1fr 1fr;">
+    <div class="field-row table-filters">
       <div><label>Cerca in note, progetto o cliente</label><input id="tableSearchInput" value="${esc(tableFilters.search)}" placeholder="Es. preventivo, cucina..."></div>
       <div><label>Tipo</label><select id="tableTipoFilter">
         <option value="">Tutte</option>
@@ -13803,18 +13866,19 @@ function tableView(){
     const rows = groups[d].map(k=>{
       const c = byId[k.contactId] || {};
       return `<tr data-call-id="${k.id}" class="${isApptCall(k)?'row-appt':''}" style="cursor:pointer;">
-        <td>${esc(fullName(c))}</td>
-        <td>${esc(c.professione||'—')}</td>
-        <td>${esc(c.azienda||'—')}</td>
-        <td>${esc(c.via||'—')}</td>
-        <td>${esc(c.citta||'—')}</td>
-        <td>${esc(k.progetto||'—')}</td>
-        <td>${esitoCell(k)}</td>
+        <td class="st-main">${esc(fullName(c))}</td>
+        <td class="st-phone">${[c.professione, c.azienda, c.citta, k.progetto].filter(Boolean).map(esc).join(' · ')}</td>
+        <td class="st-desk">${esc(c.professione||'—')}</td>
+        <td class="st-desk">${esc(c.azienda||'—')}</td>
+        <td class="st-desk">${esc(c.via||'—')}</td>
+        <td class="st-desk">${esc(c.citta||'—')}</td>
+        <td class="st-desk">${esc(k.progetto||'—')}</td>
+        <td class="st-end">${esitoCell(k)}</td>
       </tr>`;
     }).join('');
     return `<div class="day-group">
       <div class="day-title">${fmtDate(d)}</div>
-      <div class="table-wrap"><table class="calls-table">
+      <div class="table-wrap"><table class="calls-table stack-table">
         <thead><tr><th>Contatto</th><th>Professione</th><th>Studio</th><th>Via</th><th>Città</th><th>Progetto</th><th>Esito</th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
@@ -14331,6 +14395,7 @@ function setActiveTab(id){
 // Lì anche il calendario del mese viene spostato dentro la tendina, così il
 // contenuto principale occupa tutto lo schermo.
 const narrowScreen = window.matchMedia('(max-width:720px)');
+document.addEventListener('click', e=>{ const li = e.target.closest('.timeline li.later:not(.open)'); if(li && narrowScreen.matches) li.classList.add('open'); });
 function setDrawer(open){
   document.body.classList.toggle('drawer-open', open);
   document.getElementById('menuBtn').setAttribute('aria-expanded', open?'true':'false');
@@ -14415,8 +14480,9 @@ function updateNotifBtn(){
   if(!btn) return;
   if(typeof Notification==='undefined'){ btn.style.display='none'; return; }
   if(Notification.permission==='granted'){ btn.textContent='Notifiche attive'; btn.disabled=true; }
-  else if(Notification.permission==='denied'){ btn.textContent='Notifiche bloccate'; btn.title='Bloccate dal browser'; btn.disabled=true; }
+  else if(Notification.permission==='denied'){ btn.textContent='Notifiche bloccate dal browser'; btn.title='Si riattivano dalle impostazioni del sito nel browser'; btn.disabled=true; }
   else { btn.textContent='Attiva notifiche'; btn.disabled=false; }
+  btn.classList.toggle('notif-state', btn.disabled);   // uno stato, non un pulsante
 }
 const notifiedFollowUps = new Set();
 const notifiedAppts = new Set();

@@ -853,6 +853,14 @@ in abbonamento "Rimuovi avvisi" è disattivato.
 
 ## Note di stile/architettura da preservare
 
+- **Gerarchia dei pulsanti** (critica di design del 2026-12-21, fatta con le istruzioni di Impeccable): un solo pulsante
+  pieno per pagina. Gli strumenti secondari vanno in `.tool-links` come `.link-btn`, con il conteggio in `.n`. Eliminare
+  sta in fondo alla scheda con `dangerZoneHtml()` (bordo rosso, poi "Sì, elimina"), mai accanto a "Modifica". Le sezioni
+  vuote di Oggi usano `.card-quiet` (una riga). Le tabelle che sul telefono diventano schede usano `.stack-table` con
+  `st-main` / `st-phone` / `st-desk` / `st-end` / `st-end2`. Nella timeline sul telefono resta aperta solo la fase
+  `next`: le `later` si aprono toccandole (nei test `apriFase`). Il menu è diviso in gruppi (`.nav-group`). Il giallo
+  si usa solo con un significato, mai per posizione.
+
 - Identità grafica Schöck Italia (l'utente lavora per Schöck; riferimento
   https://www.schoeck.com/it): blu istituzionale `--accent:#00487E`, fondo grigio chiaro
   `#EEEEEE`, riquadri bianchi con bordi azzurro-grigi (`--border`, `--border-strong`), accento

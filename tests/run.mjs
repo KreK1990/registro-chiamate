@@ -171,6 +171,8 @@ async function test(name, fn) {
 function expect(cond, msg) { if (!cond) throw new Error(msg); }
 const show_ = (page, v, extra = '') => page.evaluate(([v, extra]) => { eval(extra); view = v; renderMain(); return document.getElementById('main').innerText; }, [v, extra]);
 const settle = page => page.waitForTimeout(50);
+// Sul telefono le fasi senza data (tranne quella da fare) restano chiuse: si aprono toccandole, come fa l'utente.
+const apriFase = async (page, key) => { const li = page.locator(`#main .timeline li.later:not(.open):has([data-phase="${key}"])`); if (await li.count()) { await li.click({ position: { x: 40, y: 8 } }); await page.waitForSelector(`#main [data-phase="${key}"]`, { state: 'visible' }); } };
 
 console.log('Registro Chiamate - controlli automatici');
 let { ctx, page } = await openApp();
@@ -674,7 +676,7 @@ await test('fasi: PDF della conferma d\'ordine sulla timeline, data dell\'ordine
   await show_(page, 'projectDetail', "selectedProjectId='pco'");
   const it = iso => iso.split('-').reverse().join('.'), doc = () => page.evaluate(() => window.__fake.docs('projects').find(p => p.id === 'pco'));
   const pdf = (nome, prog, num, data) => ({ name: nome, mimeType: 'application/pdf', buffer: Buffer.from(fakeLinesPdf(["Conferma d'ordine", 'Ordine nr. ' + num, 'Data ' + it(data), 'Progetto nr. ' + prog, 'Totale merce 1.234,50']), 'latin1') });
-  const allega = async f => { const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click('#main [data-phase-attach="pco|confermaOrdine"]')]).catch(async e => { throw new Error(f.name + ': ' + e.message.split('\n')[0] + ' ' + await page.evaluate(() => JSON.stringify({ view, notice: document.getElementById('noticeBar').innerText, n: document.querySelectorAll('[data-phase-attach="pco|confermaOrdine"]').length }))); }); await fc.setFiles(f); };
+  const allega = async f => { await apriFase(page, 'confermaOrdine'); const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click('#main [data-phase-attach="pco|confermaOrdine"]')]).catch(async e => { throw new Error(f.name + ': ' + e.message.split('\n')[0] + ' ' + await page.evaluate(() => JSON.stringify({ view, notice: document.getElementById('noticeBar').innerText, n: document.querySelectorAll('[data-phase-attach="pco|confermaOrdine"]').length }))); }); await fc.setFiles(f); };
   const avviso = re => page.waitForFunction(s => new RegExp(s).test(document.getElementById('noticeBar').innerText), re, { timeout: 15000 }).catch(async () => { throw new Error(`avviso "${re}" non comparso: ` + await page.evaluate(() => document.getElementById('noticeBar').innerText)); });
   // di un altro progetto: non si allega da solo
   await allega(pdf('altro.pdf', '4899999', '555', daysAgo(3)));
@@ -1442,6 +1444,7 @@ await test('fasi del progetto: data scritta -> Consegnata/Conferma la fissa e la
   const d = daysAgo(3);
   const inp = '#main [data-phase="offertaPresentata"]', ok = '#main [data-phase-ok="offertaPresentata"]';
   expect(await page.$eval(ok, b => b.classList.contains('hidden')), 'Consegnata visibile senza data');
+  await apriFase(page, 'offertaPresentata');
   await page.focus(inp);
   await page.fill(inp, d);
   expect(!(await page.$eval(ok, b => b.classList.contains('hidden'))) && (await page.textContent(ok)).trim() === 'Consegnata', 'Consegnata non proposto');
@@ -1449,6 +1452,7 @@ await test('fasi del progetto: data scritta -> Consegnata/Conferma la fissa e la
   await page.waitForFunction(([id, d]) => (projects.find(p => p.id === id).fasi || {}).offertaPresentata === d && document.querySelector('#main [data-phase="offertaPresentata"]')?.closest('li').classList.contains('done'), [pid, d]);
   expect(!(await page.$('#main [data-phase-today="offertaPresentata"]')), '"Oggi" ancora presente');
   // senza pulsante: scritta e lasciata li', si salva e si ridisegna anche col cursore nel campo
+  await apriFase(page, 'cantiereFinito');
   await page.focus('#main [data-phase="cantiereFinito"]');
   await page.fill('#main [data-phase="cantiereFinito"]', d);
   await page.waitForFunction(([id, d]) => (projects.find(p => p.id === id).fasi || {}).cantiereFinito === d && document.querySelector('#main [data-phase="cantiereFinito"]')?.closest('li').classList.contains('done'), [pid, d], { timeout: 4000 });
