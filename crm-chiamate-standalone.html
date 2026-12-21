@@ -292,6 +292,7 @@ body.ctn-on .nav-back-bar{padding-bottom:8px;}
 .ctn-mesi small .net-focus-btn{font-size:11.5px;padding:2px;}
 .ctn-check{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12.5px;}
 .ctn-check input{width:auto;}
+.ctn-rec{font-family:ui-monospace,Consolas,monospace;font-size:18px;letter-spacing:1px;padding:10px 12px;background:var(--bg);border-radius:2px;user-select:all;word-break:break-all;}
 .ctn-voce{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:4px 0;border-top:1px solid var(--border);font-size:13px;}
 .ctn-voce input{width:96px;padding:4px 8px;text-align:right;}
 .ctn-ask{font-size:12.5px;color:var(--danger);}
@@ -6580,25 +6581,247 @@ let ctnDocs = new Map(), ctnMese = null, ctnEdit = null, ctnQueue = [], ctnMsg =
 const ctnOpen = new Set();
 const ctnOn = ()=>!!(appSettings.contenitori && appSettings.contenitori.attivo);
 const ctnUid = ()=>Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnCassaC = ''; ctnSpeseFiltro = { casa: '', voce: '' }; ctnSpVoci.clear(); ctnPagina = ''; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav(); }
+function ctnReset(){ ctnDocs = new Map(); ctnMese = null; ctnAnnoVers = ''; ctnSpeseAnno = ''; ctnCassaC = ''; ctnSpeseFiltro = { casa: '', voce: '' }; ctnSpVoci.clear(); ctnPagina = ''; ctnEdit = null; ctnQueue = []; ctnMsg = ''; ctnConfirm = ''; ctnOpen.clear(); clearTimeout(ctnTimer); ctnNav();
+  ctnK = null; ctnCifraDoc = null; ctnRaw = []; ctnSnapN++; ctnProvato = false; ctnCifraPrep = null; ctnCifraBusy = ''; ctnCifraNota = ''; ctnDecCache.clear(); ctnIdCache.clear(); ctnDimentica(); }
 function ctnNav(){ document.getElementById('navCtn')?.classList.toggle('hidden', !ctnOn()); }
 // Tutta la sezione in verde (anche la barra della finestra), per distinguerla dal resto del programma.
 function ctnTema(on){
   document.body.classList.toggle('ctn-on', on);
   const m = document.querySelector('meta[name=theme-color]'); if(m) m.content = on ? '#0E6B57' : '#00487E';
 }
+// --- Cifratura del Portafoglio (richiesta dell'utente 2026-12-21: i dati personali al sicuro anche da chi entrasse
+// nell'account, su Firebase o nei backup) ---
+// Con la password del Portafoglio questo dispositivo cifra ogni documento di `contenitori` e i PDF delle spese prima di
+// inviarli: su Firebase, in Storage e nei backup restano solo dati illeggibili, id compresi. La chiave sono 64 byte
+// casuali (32 per AES-GCM, 32 per l'HMAC degli id), chiusi due volte con AES-GCM nel documento `_cifra` (in chiaro, con
+// solo questo): con la password (PBKDF2-SHA256, CTN_KDF_ITER passaggi) e con la chiave di recupero (24 caratteri da
+// conservare); `prova` = 'ok' cifrato, per riconoscere la chiave giusta. Documento cifrato: id 'c_' + 32 cifre
+// esadecimali dell'HMAC dell'id vero, campo `e` = base64(iv + AES-GCM(JSON { id, d })) con l'id del documento come dato
+// associato. PDF: iv + AES-GCM dei byte, nome casuale .bin, `cif: 1` nella voce di `pdf`. Senza la password il
+// Portafoglio e' vuoto e bloccato; "Ricorda su questo dispositivo" tiene le chiavi (CryptoKey non estraibili) in
+// IndexedDB finche' non si blocca o si esce. Una volta vista la cifratura, nella sessione non si scrive piu' in chiaro.
+let CTN_KDF_ITER = 600000;
+let ctnK = null, ctnCifraDoc = null, ctnRaw = [], ctnSnapN = 0, ctnProvato = false, ctnRotti = 0, ctnCifraPrep = null, ctnCifraBusy = '', ctnCifraNota = '';
+const ctnDecCache = new Map(), ctnIdCache = new Map(), ctnTe = new TextEncoder(), ctnTd = new TextDecoder();
+function ctnB64(buf){ const u = new Uint8Array(buf); let s = ''; for(let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function ctnUnb64(s){ const b = atob(s), u = new Uint8Array(b.length); for(let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+const ctnInChiaro = ()=>ctnCifraDoc ? ctnRaw.filter(([id, d])=>id!=='_cifra' && typeof (d || {}).e!=='string').map(([id])=>id) : [];
+const ctnRecNorm = s=>String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function ctnNuovoRecupero(){ const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return [...crypto.getRandomValues(new Uint8Array(24))].map(x=>a[x % 32]).join('').match(/.{4}/g).join('-'); }
+async function ctnKek(segreto, salt, iter){
+  const base = await crypto.subtle.importKey('raw', ctnTe.encode(segreto), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function ctnAvvolgi(raw, segreto, iter){
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  return { iter, salt: ctnB64(salt), iv: ctnB64(iv), ct: ctnB64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await ctnKek(segreto, salt, iter), raw)) };
+}
+async function ctnSvolgi(w, segreto){   // i 64 byte della chiave, o null se la password e' sbagliata
+  try{ return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ctnUnb64(w.iv) }, await ctnKek(segreto, ctnUnb64(w.salt), w.iter), ctnUnb64(w.ct))); }
+  catch(e){ return null; }
+}
+async function ctnChiavi(raw){
+  const k = { enc: await crypto.subtle.importKey('raw', raw.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']),
+    mac: await crypto.subtle.importKey('raw', raw.slice(32, 64), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']) };
+  raw.fill(0);
+  return k;
+}
+async function ctnCifraByte(bytes, ad){
+  const iv = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, ...(ad ? { additionalData: ctnTe.encode(ad) } : {}) }, ctnK.enc, bytes));
+  const u = new Uint8Array(12 + ct.length); u.set(iv); u.set(ct, 12); return u;
+}
+async function ctnDecifraByte(u, ad, k = ctnK){ return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12), ...(ad ? { additionalData: ctnTe.encode(ad) } : {}) }, k.enc, u.slice(12))); }
+const ctnCifraObj = async (docId, o)=>ctnB64(await ctnCifraByte(ctnTe.encode(JSON.stringify(o)), docId));
+const ctnDecifraObj = async (docId, e, k)=>JSON.parse(ctnTd.decode(await ctnDecifraByte(ctnUnb64(e), docId, k || ctnK)));
+async function ctnDocId(id){
+  if(!ctnCifraDoc || id==='_cifra') return id;
+  if(!ctnK) throw new Error('il Portafoglio è bloccato: aprilo con la password');
+  let h = ctnIdCache.get(id);
+  if(!h){ const s = new Uint8Array(await crypto.subtle.sign('HMAC', ctnK.mac, ctnTe.encode(id))); h = 'c_' + [...s.slice(0, 16)].map(x=>x.toString(16).padStart(2, '0')).join(''); ctnIdCache.set(id, h); }
+  return h;
+}
+// chiavi ricordate su questo dispositivo (IndexedDB, una per account)
+function ctnIdb(mode, fn){
+  return new Promise((ok, ko)=>{
+    const r = indexedDB.open('registro-portafoglio', 1);
+    r.onupgradeneeded = ()=>r.result.createObjectStore('chiavi');
+    r.onerror = ()=>ko(r.error);
+    r.onsuccess = ()=>{ const x = r.result, t = x.transaction('chiavi', mode), q = fn(t.objectStore('chiavi')); t.oncomplete = ()=>{ x.close(); ok(q.result); }; t.onerror = t.onabort = ()=>{ x.close(); ko(t.error); }; };
+  });
+}
+const ctnUidOra = ()=>((firebase.auth && firebase.auth().currentUser) || {}).uid || '';
+const ctnRicorda = ()=>ctnIdb('readwrite', s=>s.put(ctnK, ctnUidOra())).catch(()=>{});
+const ctnDimentica = ()=>(typeof indexedDB==='undefined' ? Promise.resolve() : ctnIdb('readwrite', s=>s.clear())).catch(()=>{});
+// Documenti letti -> ctnDocs (id veri, dati decifrati). Bloccato: vuoto.
+async function ctnApplica(){
+  const n = ++ctnSnapN, raw = ctnRaw, c0 = (raw.find(([id])=>id==='_cifra') || [])[1];
+  if(c0) ctnCifraDoc = c0;
+  if(ctnCifraDoc && !ctnK && !ctnProvato){
+    ctnProvato = true;
+    const k = await ctnIdb('readonly', s=>s.get(ctnUidOra())).catch(()=>null);
+    if(k && await ctnDecifraObj('_cifra', ctnCifraDoc.prova, k).then(x=>x==='ok', ()=>false)) ctnK = k; else if(k) ctnDimentica();
+    if(n!==ctnSnapN) return;
+  }
+  const out = new Map(), chiaro = [];
+  let rotti = 0;
+  for(const [id, d] of raw){
+    if(id==='_cifra') continue;
+    if(typeof (d || {}).e!=='string'){ chiaro.push([id, d]); continue; }
+    if(!ctnK) continue;
+    let c = ctnDecCache.get(id);
+    if(!c || c.e!==d.e){ c = await ctnDecifraObj(id, d.e).then(x=>({ e: d.e, id: x.id, d: x.d }), ()=>null); if(c) ctnDecCache.set(id, c); }
+    if(c){ out.set(c.id, c.d); ctnIdCache.set(c.id, id); } else rotti++;
+  }
+  if(n!==ctnSnapN) return;
+  if(!ctnCifraDoc || ctnK) chiaro.forEach(([id, d])=>{ if(!out.has(id)) out.set(id, d); });   // quelli non ancora cifrati
+  ctnDocs = out; ctnRotti = rotti; ctnRefresh();
+}
+// PDF di una spesa: byte (decifrati se serve) e salvataggio di uno nuovo (cifrato se il Portafoglio lo e').
+async function ctnPdfByte(p){
+  const r = await fetch(await firebase.storage().ref(p.path).getDownloadURL());
+  if(!r.ok) throw new Error('PDF non trovato ('+r.status+')');
+  const b = new Uint8Array(await r.arrayBuffer());
+  return p.cif ? ctnDecifraByte(b) : b;
+}
+async function ctnPutCifrato(bytes){
+  const path = `users/${firebase.auth().currentUser.uid}/contenitori/${ctnUid()}${ctnUid()}.bin`;
+  await firebase.storage().ref(path).put(new Blob([await ctnCifraByte(bytes)], { type: 'application/octet-stream' }), { contentType: 'application/octet-stream' });
+  return path;
+}
+async function ctnSalvaPdf(id, file){
+  if(ctnCifraDoc) return { path: await ctnPutCifrato(new Uint8Array(await file.arrayBuffer())), nome: file.name, cif: 1 };
+  const path = `users/${firebase.auth().currentUser.uid}/contenitori/${id}-${Date.now().toString(36)}.pdf`;
+  await firebase.storage().ref(path).put(file, { contentType:'application/pdf' });
+  return { path, nome: file.name };
+}
+// Cifra i documenti ancora in chiaro (tutti appena attivata, quelli rimasti se si era interrotta), PDF compresi: prima
+// il PDF cifrato, poi il documento, poi si tolgono il PDF e il documento in chiaro. Si puo' riprendere in ogni momento.
+async function ctnCifraTutto(){
+  const lista = ctnRaw.filter(([id, d])=>id!=='_cifra' && typeof (d || {}).e!=='string');
+  let i = 0, persi = 0;
+  for(const [id, d] of lista){
+    ctnCifraBusy = `Cifro ${++i} di ${lista.length}…`; if(view==='contenitori') renderMain();
+    const vecchi = [], pdf = [];
+    for(const p of d.pdf || []){
+      if(p.cif){ pdf.push(p); continue; }
+      let b;
+      try{ b = await ctnPdfByte(p); }
+      catch(e){ if(e.code==='storage/object-not-found' || /\(404\)/.test(e.message || '')){ persi++; continue; } throw e; }   // file gia' sparito: tolto dall'elenco
+      pdf.push({ path: await ctnPutCifrato(b), nome: p.nome, cif: 1 }); vecchi.push(p.path);
+    }
+    await ctnWrite(id, d.pdf ? { ...d, pdf } : d);
+    for(const v of vecchi) await firebase.storage().ref(v).delete().catch(()=>{});
+  }
+  ctnCifraBusy = '';
+  return persi;
+}
+async function ctnAttivaCifra(ricorda){
+  const { pwd, rec } = ctnCifraPrep, raw = crypto.getRandomValues(new Uint8Array(64));
+  const doc = { tipo: 'cifra', v: 1, creata: todayISO(), pwd: await ctnAvvolgi(raw, pwd, CTN_KDF_ITER), rec: await ctnAvvolgi(raw, ctnRecNorm(rec), Math.max(1000, Math.round(CTN_KDF_ITER / 6))) };
+  ctnK = await ctnChiavi(raw); doc.prova = await ctnCifraObj('_cifra', 'ok');
+  ctnCifraPrep = null; ctnProvato = true;
+  await db.collection('contenitori').doc('_cifra').set(doc); ctnCifraDoc = doc;
+  if(ricorda) await ctnRicorda();
+  return ctnCifraTutto();
+}
+async function ctnApri(pwd, ricorda){
+  const raw = await ctnSvolgi(ctnCifraDoc.pwd, pwd);
+  if(!raw) throw new Error('Password sbagliata.');
+  ctnK = await ctnChiavi(raw); ctnProvato = true;
+  if(ricorda) await ctnRicorda();
+  await ctnApplica();
+}
+async function ctnNuovaPwd(raw, nuova){   // stessa chiave, nuovo involucro della password
+  const w = await ctnAvvolgi(raw, nuova, CTN_KDF_ITER);
+  ctnK = await ctnChiavi(raw); ctnProvato = true;
+  ctnCifraDoc = { ...ctnCifraDoc, pwd: w };
+  await db.collection('contenitori').doc('_cifra').set(ctnCifraDoc);
+}
+function ctnBlocca(){ ctnK = null; ctnDecCache.clear(); ctnIdCache.clear(); ctnDocs = new Map(); ctnEdit = null; ctnCifraNota = ''; ctnSnapN++; ctnDimentica(); }
+function ctnScaricaRecupero(){
+  const t = `Chiave di recupero del Portafoglio (Registro)\r\n\r\n${ctnCifraPrep.rec}\r\n\r\nServe solo se dimentichi la password del Portafoglio: senza password e senza questa chiave i dati non si recuperano.\r\nConservala in un posto sicuro, separata dalla password. Creata il ${fmtDate(todayISO())}.\r\n`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' })); a.download = 'chiave-recupero-portafoglio.txt';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+}
+async function ctnCifraSubmit(form){
+  const v = n=>(form.querySelector(`[name=${n}]`) || {}).value || '', ric = !!(form.querySelector('[name=ricorda]') || {}).checked, k = form.dataset.cifra;
+  const nuova = (a, b)=>{ if(a.length < 10) throw new Error('La password deve avere almeno 10 caratteri.'); if(a!==b) throw new Error('Le due password non sono uguali.'); return a; };
+  ctnCifraNota = '';
+  if(k==='prepara'){ ctnCifraPrep = { pwd: nuova(v('pwd'), v('ripeti')), rec: ctnNuovoRecupero() }; ctnOpen.add('cifra'); }
+  else if(k==='apri') await ctnApri(v('pwd'), ric);
+  else if(k==='recupera'){
+    const p = nuova(v('nuova'), v('ripeti')), raw = await ctnSvolgi(ctnCifraDoc.rec, ctnRecNorm(v('rec')));
+    if(!raw) throw new Error('Chiave di recupero sbagliata.');
+    await ctnNuovaPwd(raw, p); if(ric) await ctnRicorda(); await ctnApplica(); ctnCifraNota = 'Nuova password impostata.';
+  }
+  else if(k==='cambia'){
+    const p = nuova(v('nuova'), v('ripeti')), raw = await ctnSvolgi(ctnCifraDoc.pwd, v('vecchia'));
+    if(!raw) throw new Error('La password attuale è sbagliata.');
+    await ctnNuovaPwd(raw, p); ctnCifraNota = 'Password cambiata.';
+  }
+  renderMain();
+}
+function ctnBloccoHtml(){
+  const ric = '<label class="ctn-check" style="margin:8px 0;"><input type="checkbox" name="ricorda" checked> Ricorda su questo dispositivo</label>';
+  return `<div id="ctnRoot"><h2 class="ctn-title"><span class="ctn-title-t">Portafoglio</span></h2>
+    <div class="card ctn-cifra"><h3>Il Portafoglio è cifrato</h3>
+      <div class="fc-note" style="margin-bottom:8px;">I dati sono cifrati con la tua password: scrivila per aprirli su questo dispositivo.</div>
+      <form data-cifra="apri"><label>Password del Portafoglio</label><input type="password" name="pwd" autocomplete="current-password" required>
+        <div>${ric}</div><div class="pdf-warn ctn-cifra-err" role="alert"></div><button type="submit" class="btn small">Apri</button></form>
+      <details style="margin-top:14px;"><summary>Ho dimenticato la password</summary>
+        <form data-cifra="recupera" style="margin-top:8px;"><label>Chiave di recupero</label><input name="rec" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" required>
+          <div class="field-row"><div><label>Nuova password</label><input type="password" name="nuova" autocomplete="new-password" required></div><div><label>Ripeti la nuova password</label><input type="password" name="ripeti" autocomplete="new-password" required></div></div>
+          <div>${ric}</div><div class="pdf-warn ctn-cifra-err" role="alert"></div><button type="submit" class="btn small">Imposta la nuova password e apri</button></form></details></div></div>`;
+}
+function ctnCifraHtml(){
+  const chiaro = ctnInChiaro().length, nota = ctnCifraNota ? `<div class="fc-note" role="status" style="margin:6px 0;font-size:13px;">${esc(ctnCifraNota)}</div>` : '';
+  const det = (titolo, corpo)=>`<details class="card" data-ctn-det="cifra" ${ctnOpen.has('cifra') || ctnCifraPrep || ctnCifraBusy || ctnCifraNota ? 'open' : ''}><summary><strong>${titolo}</strong></summary>${nota}${corpo}</details>`;
+  const pwd2 = (a, b)=>`<div class="field-row"><div><label>${a}</label><input type="password" name="${a==='Password attuale' ? 'vecchia' : 'nuova'}" autocomplete="new-password" required></div><div><label>${b}</label><input type="password" name="ripeti" autocomplete="new-password" required></div></div>`;
+  if(ctnCifraBusy) return det('Cifratura dei dati', `<div class="fc-note" role="status" style="margin-top:6px;">${esc(ctnCifraBusy)} Non chiudere la pagina.</div>`);
+  if(!ctnCifraDoc){
+    if(ctnCifraPrep) return det('Cifratura dei dati: la chiave di recupero', `
+      <div class="fc-note" style="margin:6px 0;">Se dimentichi la password, solo questa chiave ti fa rientrare: senza password e senza chiave i dati sono persi per sempre. Scaricala o scrivila e tienila in un posto sicuro, separata dalla password.</div>
+      <div class="ctn-rec" id="ctnRecCode">${esc(ctnCifraPrep.rec)}</div>
+      <div style="margin:8px 0;">${ctnBtn('recscarica', 'Scarica la chiave di recupero')}</div>
+      <div><label class="ctn-check"><input type="checkbox" id="ctnRecOk"> Ho salvato la chiave di recupero</label></div>
+      <div><label class="ctn-check"><input type="checkbox" id="ctnRicorda" checked> Ricorda la password su questo dispositivo</label></div>
+      <div class="pdf-warn" id="ctnCifraErr" role="alert"></div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">${ctnBtn('cifra', 'Cifra il Portafoglio', '', 'btn small')}${ctnBtn('cifraannulla', 'Annulla')}</div>`);
+    return det('Cifratura dei dati: non attiva', `
+      <div class="fc-note" style="margin:6px 0 8px;">Con una password, questo dispositivo cifra i dati del Portafoglio e i PDF delle spese prima di salvarli: su Firebase, nei file e nelle copie di sicurezza restano illeggibili per chiunque, anche per chi entrasse nel tuo account. La password serve per aprire il Portafoglio su ogni dispositivo; il resto del programma non cambia.</div>
+      <form data-cifra="prepara">${pwd2('Password del Portafoglio (almeno 10 caratteri)', 'Ripeti la password').replace('name="nuova"', 'name="pwd"')}
+      <div class="pdf-warn ctn-cifra-err" role="alert"></div><button type="submit" class="btn small">Avanti</button></form>`);
+  }
+  return det('Cifratura dei dati: attiva', `
+    <div class="fc-note" style="margin:6px 0 8px;">Dati e PDF del Portafoglio sono cifrati su questo dispositivo con la tua password: su Firebase e nelle copie di sicurezza restano illeggibili. Attiva dal ${fmtDate(ctnCifraDoc.creata)}.</div>
+    ${chiaro ? `<div class="fatt-warn">${chiaro===1 ? 'Un documento è ancora' : chiaro+' documenti sono ancora'} in chiaro: la cifratura si è interrotta. ${ctnBtn('cifracompleta', 'Completa la cifratura', '', 'btn small')}</div>` : ''}
+    ${ctnRotti ? `<div class="fatt-warn">${ctnRotti===1 ? 'Un documento non si decifra' : ctnRotti+' documenti non si decifrano'} con questa chiave.</div>` : ''}
+    ${!chiaro && !ctnCifraDoc.backupPuliti ? `<div class="fatt-warn">Le copie di sicurezza fatte prima della cifratura contengono ancora il Portafoglio in chiaro. ${ctnAsk('bkp', 'pulisci', '', 'Togli i dati in chiaro dalle copie', 'In ogni copia di sicurezza il Portafoglio diventa quello di adesso, cifrato; le altre sezioni non cambiano. Procedo?')}</div>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">${ctnBtn('blocca', 'Blocca adesso')}</div>
+    <details><summary>Cambia la password</summary><form data-cifra="cambia" style="margin-top:8px;"><label>Password attuale</label><input type="password" name="vecchia" autocomplete="current-password" required>
+      ${pwd2('Nuova password', 'Ripeti la nuova password')}<div class="pdf-warn ctn-cifra-err" role="alert"></div><button type="submit" class="btn small">Cambia la password</button></form></details>`);
+}
 function onCtnSnapshot(snap){
-  ctnDocs = new Map(snap.docs.map(d=>[d.id, d.data()]));
-  ctnRefresh();
+  ctnRaw = snap.docs.map(d=>[d.id, d.data()]);
+  ctnApplica();
 }
 // Ridisegno ritardato: chi scrive una quota e preme subito un pulsante non se lo vede sparire sotto il dito.
 function ctnRefresh(){ clearTimeout(ctnTimer); ctnTimer = setTimeout(()=>{ if((view==='contenitori' || view==='agenda' && ctnOn()) && canAutoRender()) renderMain(); }, 250); }
 async function ctnWrite(id, data){
   const clean = JSON.parse(JSON.stringify(data));   // Firestore rifiuta gli undefined
+  if(ctnCifraDoc && !ctnK) throw new Error('il Portafoglio è bloccato: aprilo con la password');
   ctnDocs.set(id, clean);
-  await db.collection('contenitori').doc(id).set(clean);
+  if(!ctnCifraDoc){ await db.collection('contenitori').doc(id).set(clean); return; }
+  const docId = await ctnDocId(id);
+  await db.collection('contenitori').doc(docId).set({ e: await ctnCifraObj(docId, { id, d: clean }) });
+  if(ctnInChiaro().includes(id)){ await db.collection('contenitori').doc(id).delete(); ctnRaw = ctnRaw.filter(([x])=>x!==id); }   // la sua copia in chiaro di prima
 }
-async function ctnDel(id){ ctnDocs.delete(id); await db.collection('contenitori').doc(id).delete(); }
+async function ctnDel(id){
+  const docId = await ctnDocId(id);
+  ctnDocs.delete(id);
+  await db.collection('contenitori').doc(docId).delete();
+  if(docId!==id && ctnInChiaro().includes(id)){ await db.collection('contenitori').doc(id).delete(); ctnRaw = ctnRaw.filter(([x])=>x!==id); }
+}
 function ctnState(){
   const c = ctnDocs.get('config') || {}, of = t=>[...ctnDocs].filter(([, d])=>d.tipo===t).map(([id, d])=>({ ...d, id }));
   return { imp: { ...CTN_DEF, noleggio: round2(fattCfg().auto * 1.22), ...(c.imp || {}) }, contenitori: c.contenitori || CTN_BASE, versato: c.versato || {}, incassi: c.incassi || {},
@@ -6907,7 +7130,7 @@ function ctnAbbina(st, oggi = todayISO()){
     if(c){ usato.add(c.id); sp2m.set(x.id, c); m2sp.set(c.id, [x]); }
   });
   // poi per causale (richiesta dell'utente 2026-12-14, il mutuo): un giroconto o bonifico con il nome della voce nella
-  // causale ("MUTUO KREK") puo' pagare piu' rate (prima un giroconto ogni due mesi verso il conto da cui partiva il mutuo,
+  // causale ("MUTUO ...") puo' pagare piu' rate (prima un giroconto ogni due mesi verso il conto da cui partiva il mutuo,
   // ora un bonifico al mese): dal giorno 45 prima a 15 dopo, il piu' vicino, finche' l'importo basta (tolleranza come sopra)
   const tras = mov.filter(y=>y.imp < 0 && !y.stornato && /^(GIRO|BONIFICO)/.test(y.tipo)).map(y=>({ y, t: ' '+normName((/NOTE:(.*)$/.exec(y.desc) || [, y.desc.split(' - ').slice(1).join(' ')])[1])+' ' }));
   const resid = new Map();
@@ -7486,6 +7709,7 @@ function ctnFormHtml(st){
     <div class="field-row">${ctnMoney('accTasse', 'Acconti di imposta sostitutiva', v.accTasse)}${ctnMoney('crediti', 'Crediti da scalare (es. acconti IRPEF)', v.crediti)}</div>`);
 }
 function ctnView(){
+  if(ctnCifraDoc && !ctnK) return ctnBloccoHtml();
   const st = ctnState(), pross = ctnProssima(st), insieme = pross && st.mesi.some(x=>x.mese===pross.mese && x.mese >= st.imp.inizio);
   const q = ctnCalc(st, insieme ? [pross] : []), righe = ctnAccantonato(st, q.mesi);
   q.mesi = q.mesi.filter(x=>!x.storico);
@@ -7512,7 +7736,8 @@ function ctnView(){
     ${usc ? form : ''}
     ${ctnStoriciHtml(st, righe)}
     ${ctnMovHtml(st)}
-    ${ctnImpHtml(st)}</div>`;
+    ${ctnImpHtml(st)}
+    ${ctnCifraHtml()}</div>`;
 }
 // Pagina "Costi delle case" (richiesta dell'utente 2026-12-13: a se', per una vista meno dispersiva): bollette, F24 e
 // bonifici delle case da caricare, il modulo della spesa e il riepilogo.
@@ -7974,9 +8199,7 @@ async function ctnSalvaSpesa(d, f, st){
   if(f.file){
     if(f.file.size > MAX_ATTACH_MB * 1048576) throw new Error(`Il PDF supera i ${MAX_ATTACH_MB} MB.`);
     if(storageAvailable()){
-      const path = `users/${firebase.auth().currentUser.uid}/contenitori/${id}-${Date.now().toString(36)}.pdf`;
-      await firebase.storage().ref(path).put(f.file, { contentType:'application/pdf' });
-      s.pdf = [...s.pdf, { path, nome: f.file.name }];
+      s.pdf = [...s.pdf, await ctnSalvaPdf(id, f.file)];
     } else msg = 'PDF non salvato: archivio dei file non disponibile.';
   }
   const patch = {};
@@ -8057,9 +8280,30 @@ const ctnAct = {
   pdfspesa: async k=>{
     const [id, i] = k.split('|'), p = ((ctnDocs.get(id) || {}).pdf || [])[+i]; if(!p) return true;
     const win = window.open('', '_blank');
-    try{ const url = await firebase.storage().ref(p.path).getDownloadURL(); if(win) win.location = url; else location.href = url; }
+    try{
+      const url = p.cif ? URL.createObjectURL(new Blob([await ctnPdfByte(p)], { type: 'application/pdf' })) : await firebase.storage().ref(p.path).getDownloadURL();
+      if(win) win.location = url; else location.href = url;
+      if(p.cif) setTimeout(()=>URL.revokeObjectURL(url), 120000);
+    }
     catch(e){ if(win) win.close(); ctnMsg = 'Impossibile aprire il PDF: '+(e.message || e); renderMain(); }
     return true;
+  },
+  recscarica: ()=>{ ctnScaricaRecupero(); return true; },
+  cifraannulla: ()=>{ ctnCifraPrep = null; },
+  cifra: async ()=>{
+    const err = document.getElementById('ctnCifraErr');
+    if(!document.getElementById('ctnRecOk')?.checked){ if(err) err.textContent = 'Prima salva la chiave di recupero e spunta la casella.'; return true; }
+    try{ const persi = await ctnAttivaCifra(!!document.getElementById('ctnRicorda')?.checked); ctnCifraNota = 'Fatto: il Portafoglio è cifrato.' + (persi ? ` ${persi} PDF non c'erano più e sono stati tolti dall'elenco.` : ''); }
+    catch(e){ ctnCifraBusy = ''; ctnCifraNota = 'Cifratura interrotta: '+(e.message || e)+'. Riprendi con "Completa la cifratura".'; }
+  },
+  cifracompleta: async ()=>{ try{ await ctnCifraTutto(); ctnCifraNota = 'Fatto: tutto il Portafoglio è cifrato.'; }catch(e){ ctnCifraBusy = ''; ctnCifraNota = 'Cifratura interrotta: '+(e.message || e)+'.'; } },
+  blocca: ()=>{ ctnBlocca(); },
+  pulisci: async ()=>{
+    try{
+      const r = await (await backupApi('POST', '?pulisci=contenitori')).json();
+      ctnCifraDoc = { ...ctnCifraDoc, backupPuliti: todayISO() }; await db.collection('contenitori').doc('_cifra').set(ctnCifraDoc);
+      ctnCifraNota = `Fatto: il Portafoglio in chiaro è stato tolto da ${r.pulite===1 ? 'una copia' : r.pulite+' copie'} di sicurezza.`;
+    }catch(e){ ctnCifraNota = 'Copie di sicurezza non aggiornate: '+(e.message || e)+'.'; }
   },
   fatturazione: c=>{ view = 'deliveries'; delTab = 'fatt'; fattMese = c; tableDetailCallId = null; setActiveTab('navDeliveries'); },
   cancel: ()=>{ ctnNext(); return true; },
@@ -8075,12 +8319,13 @@ async function ctnRun(act, id){
   if(ctnEdit) document.getElementById('ctnForm')?.scrollIntoView({ block:'center' });
 }
 function bindCtn(main){
-  const root = main.querySelector('#ctnRoot'), z = root.querySelector('[data-ctn-drop]');
+  const root = main.querySelector('#ctnRoot'), z = root.querySelector('[data-ctn-drop]') || document.createElement('div');
   root.addEventListener('click', e=>{ const b = e.target.closest('[data-ctn]'); if(b){ e.preventDefault(); ctnRun(b.dataset.ctn, b.dataset.id); } });
   root.addEventListener('submit', async e=>{
     e.preventDefault();
     const btn = e.target.querySelector('[type=submit]'); btn.disabled = true;
-    try{ await ctnSubmit(e.target); }catch(x){ const err = document.getElementById('ctnErr'); if(err) err.textContent = x.message || String(x); btn.disabled = false; }
+    try{ if(e.target.dataset.cifra) await ctnCifraSubmit(e.target); else await ctnSubmit(e.target); }
+    catch(x){ const err = e.target.querySelector('.ctn-cifra-err') || document.getElementById('ctnErr'); if(err) err.textContent = x.message || String(x); btn.disabled = false; }
   });
   root.addEventListener('change', async e=>{
     const t = e.target, ds = t.dataset, num = ()=>ctnNum(t.value, t.getAttribute('aria-label') || 'importo', true);
@@ -8105,7 +8350,7 @@ function bindCtn(main){
   // il file si puo' lasciare in qualunque punto della pagina (fuori dal riquadro il browser lo aprirebbe)
   ['dragover', 'dragenter'].forEach(n=>root.addEventListener(n, e=>{ e.preventDefault(); z.classList.add('drop-on'); }));
   root.addEventListener('dragleave', e=>{ if(!root.contains(e.relatedTarget)) z.classList.remove('drop-on'); });
-  root.addEventListener('drop', e=>{ e.preventDefault(); z.classList.remove('drop-on'); ctnTakeFiles([...e.dataTransfer.files]); });
+  root.addEventListener('drop', e=>{ e.preventDefault(); z.classList.remove('drop-on'); if(!(ctnCifraDoc && !ctnK)) ctnTakeFiles([...e.dataTransfer.files]); });
 }
 function ctnSettingsHtml(){
   return `<div class="card"><h3>Portafoglio</h3><div class="fc-note" style="margin-bottom:10px;">Sezione personale: dalla fattura del mese a quanto mettere da parte per contributi, imposte e casa, e quanto resta. Togliendola dal menu i dati restano salvati.</div>

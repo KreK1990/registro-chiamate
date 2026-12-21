@@ -39,7 +39,7 @@ export function romeTime(d = new Date()) {
 }
 
 // I Timestamp di Firestore diventano stringhe ISO; il resto resta com'e'.
-function plain(v) {
+export function plain(v) {
   if (v instanceof admin.firestore.Timestamp) return v.toDate().toISOString();
   if (Array.isArray(v)) return v.map(plain);
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
@@ -61,6 +61,26 @@ export async function saveBackup(store, uid, data, key = romeDate()) {
   const counts = Object.fromEntries(COLLECTIONS.map((c) => [c, data.collections[c].length]));
   await store.setJSON(`${uid}/${key}.json`, data, { metadata: counts });
   return { date: key, counts };
+}
+
+// Dopo la cifratura del Portafoglio (2026-12-21): in ogni copia la collection `contenitori` diventa quella di adesso,
+// tutta cifrata (documento `_cifra` e documenti con il solo campo `e`); le altre collection restano come sono. Rifiuta se
+// il Portafoglio non e' cifrato o ha ancora documenti in chiaro: non si toglierebbe niente.
+export async function scrubPortfolio(db, store, uid) {
+  const snap = await db.collection('users').doc(uid).collection('contenitori').get();
+  const docs = snap.docs.map((d) => ({ id: d.id, ...plain(d.data()) }));
+  if (!docs.some((d) => d.id === '_cifra')) return { error: 'Il Portafoglio non è cifrato.' };
+  if (docs.some((d) => d.id !== '_cifra' && (typeof d.e !== 'string' || Object.keys(d).length !== 2))) return { error: 'Nel Portafoglio ci sono ancora documenti in chiaro: completa prima la cifratura.' };
+  let pulite = 0;
+  for (const key of await listBackups(store, uid)) {
+    const data = await store.get(`${uid}/${key}.json`, { type: 'json' });
+    if (!data || !data.collections || !('contenitori' in data.collections)) continue;
+    data.collections.contenitori = docs;
+    const counts = Object.fromEntries(Object.entries(data.collections).map(([c, l]) => [c, Array.isArray(l) ? l.length : 0]));
+    await store.setJSON(`${uid}/${key}.json`, data, { metadata: counts });
+    pulite++;
+  }
+  return { pulite };
 }
 
 export async function listBackups(store, uid) {

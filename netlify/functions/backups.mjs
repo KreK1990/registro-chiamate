@@ -4,7 +4,8 @@
 //   GET                  -> { backups: ['YYYY-MM-DD' | 'YYYY-MM-DD_HHMMSS', ...] } (dal piu' recente)
 //   GET ?date=<chiave>   -> il file JSON di quella copia
 //   POST                 -> copia manuale adesso (chiave con l'ora, non sovrascrive) -> { date, counts }
-import { auth, firestore, backupStore, backupUser, listBackups, KEY_RE } from '../lib/backup.mjs';
+//   POST ?pulisci=contenitori -> nelle copie il Portafoglio in chiaro diventa quello cifrato di adesso -> { pulite }
+import { auth, firestore, backupStore, backupUser, listBackups, scrubPortfolio, KEY_RE } from '../lib/backup.mjs';
 
 const json = (status, body) => new Response(JSON.stringify(body), {
   status,
@@ -21,6 +22,10 @@ export default async function handler(req) {
   }
   const store = backupStore();
   try {
+    if (req.method === 'POST' && new URL(req.url).searchParams.get('pulisci') === 'contenitori') {
+      const r = await scrubPortfolio(firestore(), store, uid);
+      return r.error ? json(409, { error: r.error }) : json(200, { pulite: r.pulite });
+    }
     if (req.method === 'POST') {
       const saved = await backupUser(firestore(), store, uid, { manual: true });
       return saved ? json(200, saved) : json(200, { date: null, counts: null });

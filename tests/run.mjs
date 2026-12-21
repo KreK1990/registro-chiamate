@@ -141,6 +141,7 @@ async function openApp({ width = 1280, height = 900 } = {}) {
   await page.route('**/.netlify/functions/backups*', async r => {
     const req = r.request(), q = new URL(req.url()).searchParams.get('date');
     backupCalls.push(req.method() + (q ? ' ' + q : ''));
+    if (req.method() === 'POST' && new URL(req.url()).searchParams.get('pulisci') === 'contenitori') { backupCalls[backupCalls.length - 1] = 'POST pulisci'; return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ pulite: 2 }) }); }
     if (req.method() === 'POST') {
       const snap = await page.evaluate(() => { const out = {}; ['contacts', 'calls', 'projects', 'settings', 'portale', 'forecastStorico'].forEach(c => out[c] = window.__fake.docs(c)); return out; });
       const key = `${iso(new Date())}_${String(Date.now()).slice(-6)}`;
@@ -2735,6 +2736,85 @@ await test('spese delle case: bolletta trascinata, PDF salvato, ricevuta che com
   expect(await page.evaluate(() => ctnPagina) === 'costi', 'dopo aver salvato una spesa si resta nella pagina dei costi');
   await page.click('[data-ctn=pagina][data-id=""]');
   await page.waitForFunction(() => !ctnPagina && document.querySelector('.ctn-hero, .ctn-grid, #ctnRoot') && !document.querySelector('#ctnSpCasa'));
+});
+
+await test('portafoglio cifrato: password, dati e PDF illeggibili su Firebase, blocco, recupero, copie di sicurezza', async () => {
+  await show_(page, 'contenitori', "ctnPagina = ''; ctnOpen.add('cifra')");
+  const prima = await page.evaluate(async () => {
+    CTN_KDF_ITER = 2000;   // nei controlli: abbastanza per provare, senza attese
+    const tutti = window.__fake.docs('contenitori');
+    window.__fake.files.set('users/x/contenitori/h_cif.pdf', new Blob(['%PDF-1.4 bolletta segreta']));
+    await ctnWrite('h_cif', { tipo: 'spesa', casa: 'LAGO', voce: 'LUCE', importo: 12.34, data: '2026-12-01', pagata: '2026-12-01', fornitore: 'Luce Segreta SpA', pdf: [{ path: 'users/x/contenitori/h_cif.pdf', nome: 'bolletta-segreta.pdf' }] });
+    renderMain();
+    return tutti;
+  });
+  const txt = () => page.evaluate(() => document.getElementById('ctnRoot').innerText);
+  const invia = async (form, campi) => { for (const [k, v] of Object.entries(campi)) await page.fill(`[data-cifra=${form}] [name=${k}]`, v); await page.click(`[data-cifra=${form}] [type=submit]`); };
+  // password troppo corta, poi giusta: chiave di recupero da salvare prima di cifrare
+  await invia('prepara', { pwd: 'corta', ripeti: 'corta' });
+  await page.waitForFunction(() => /almeno 10 caratteri/.test(document.querySelector('[data-cifra=prepara] .ctn-cifra-err').textContent));
+  await invia('prepara', { pwd: 'password di prova', ripeti: 'password di prova' });
+  await page.waitForSelector('#ctnRecCode');
+  const rec = (await page.textContent('#ctnRecCode')).trim();
+  expect(/^([A-Z2-9]{4}-){5}[A-Z2-9]{4}$/.test(rec), 'chiave di recupero: ' + rec);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-ctn=recscarica]')]);
+  expect(fs.readFileSync(await dl.path(), 'utf8').includes(rec) && dl.suggestedFilename() === 'chiave-recupero-portafoglio.txt', 'file della chiave di recupero');
+  await page.click('[data-ctn=cifra]');
+  await page.waitForFunction(() => /Prima salva la chiave/.test(document.getElementById('ctnCifraErr').textContent));
+  await page.check('#ctnRecOk');
+  await page.click('[data-ctn=cifra]');
+  await page.waitForFunction(() => /il Portafoglio è cifrato/.test(document.getElementById('ctnRoot').innerText), null, { timeout: 30000 }).catch(async () => { throw new Error('cifratura non finita: ' + (await txt()).slice(-600)); });
+  // su Firebase: solo id casuali e testo cifrato; nell'app tutto come prima; il PDF cifrato si riapre
+  const dopo = await page.evaluate(async () => {
+    const p = ctnDocs.get('h_cif').pdf[0], fuori = await (await fetch(await firebase.storage().ref(p.path).getDownloadURL())).text();
+    return { docs: window.__fake.docs('contenitori'), n: ctnDocs.size, p, vecchio: window.__fake.files.has('users/x/contenitori/h_cif.pdf'), fuori, dentro: new TextDecoder().decode(await ctnPdfByte(p)) };
+  });
+  expect(dopo.docs.every(d => d.id === '_cifra' || (/^c_[0-9a-f]{32}$/.test(d.id) && Object.keys(d).sort().join() === 'e,id')), 'documenti non cifrati: ' + dopo.docs.filter(d => d.id !== '_cifra' && !d.e).map(d => d.id).join(' '));
+  expect(!/LAGO|Segreta|12\.34|bolletta|config|h_cif/.test(JSON.stringify(dopo.docs)), 'dati leggibili su Firebase');
+  expect(dopo.n === prima.length + 1, `documenti nell'app: ${dopo.n} invece di ${prima.length + 1}`);
+  expect(dopo.p.cif === 1 && /\.bin$/.test(dopo.p.path) && !dopo.vecchio && !dopo.fuori.includes('PDF') && dopo.dentro === '%PDF-1.4 bolletta segreta', 'PDF cifrato: ' + JSON.stringify([dopo.p, dopo.vecchio, dopo.dentro]));
+  await page.evaluate(() => ctnWrite('v_cif', { tipo: 'movimento', data: '2026-12-02', contenitore: 'inps', importo: 7, nota: 'nota segreta' }));
+  expect(!JSON.stringify(await page.evaluate(() => window.__fake.docs('contenitori'))).includes('nota segreta'), 'nuovo documento scritto in chiaro');
+  expect(!/ancora in chiaro/.test(await txt()), 'dopo la cifratura risultano documenti in chiaro');
+  if (shotsDir) await page.locator('[data-ctn-det=cifra]').screenshot({ path: path.join(shotsDir, 'portafoglio-cifrato.png') });
+  // copie di sicurezza: il Portafoglio in chiaro si toglie dopo la conferma
+  await page.click('[data-ctn=ask][data-id=bkp]'); await page.click('[data-ctn=pulisci]');
+  await page.waitForFunction(() => /tolto da 2 copie/.test(document.getElementById('ctnRoot').innerText) && ctnCifraDoc.backupPuliti);
+  expect(backupCalls.includes('POST pulisci'), 'pulizia delle copie non chiesta: ' + backupCalls.join(', '));
+  // bloccato: niente dati; password sbagliata; giusta e ricordata sul dispositivo
+  await page.click('[data-ctn=blocca]');
+  await page.waitForSelector('[data-cifra=apri]');
+  expect(await page.evaluate(() => ctnDocs.size === 0 && ctnState().spese.length === 0 && !document.querySelector('[data-ctn-drop]')), 'dati visibili con il Portafoglio bloccato');
+  if (shotsDir) await page.locator('#ctnRoot').screenshot({ path: path.join(shotsDir, 'portafoglio-bloccato.png') });
+  await page.uncheck('[data-cifra=apri] [name=ricorda]'); await invia('apri', { pwd: 'password sbagliata' });
+  await page.waitForFunction(() => /Password sbagliata/.test(document.querySelector('[data-cifra=apri] .ctn-cifra-err').textContent));
+  await page.check('[data-cifra=apri] [name=ricorda]'); await invia('apri', { pwd: 'password di prova' });
+  await page.waitForFunction(() => ctnDocs.get('h_cif') && ctnDocs.get('v_cif') && document.querySelector('[data-ctn-det=cifra]'));
+  expect(await page.evaluate(async () => { ctnK = null; ctnProvato = false; ctnDecCache.clear(); await ctnApplica(); return !!(ctnK && ctnDocs.get('h_cif')); }), 'la chiave ricordata sul dispositivo non apre il Portafoglio');
+  // password dimenticata: chiave di recupero e nuova password
+  await page.click('[data-ctn=blocca]'); await page.waitForSelector('[data-cifra=apri]');
+  expect(await page.evaluate(async () => { ctnK = null; ctnProvato = false; await ctnApplica(); return !ctnK; }), 'dopo "Blocca" la chiave è rimasta sul dispositivo');
+  await page.click('#ctnRoot details summary');
+  await invia('recupera', { rec: 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF', nuova: 'nuova password 1', ripeti: 'nuova password 1' });
+  await page.waitForFunction(() => /Chiave di recupero sbagliata/.test(document.querySelector('[data-cifra=recupera] .ctn-cifra-err').textContent));
+  await invia('recupera', { rec: rec.toLowerCase().replace(/-/g, ' '), nuova: 'nuova password 1', ripeti: 'nuova password 1' });
+  await page.waitForFunction(() => ctnDocs.get('h_cif') && /Nuova password impostata/.test(document.getElementById('ctnRoot').innerText));
+  // cambio della password; la vecchia non apre piu'
+  await page.click('[data-ctn-det=cifra] details summary');
+  await invia('cambia', { vecchia: 'nuova password 1', nuova: 'terza password', ripeti: 'terza password' });
+  await page.waitForFunction(() => /Password cambiata/.test(document.getElementById('ctnRoot').innerText));
+  await page.click('[data-ctn=blocca]'); await page.waitForSelector('[data-cifra=apri]');
+  await invia('apri', { pwd: 'nuova password 1' });
+  await page.waitForFunction(() => /Password sbagliata/.test(document.querySelector('[data-cifra=apri] .ctn-cifra-err').textContent));
+  await invia('apri', { pwd: 'terza password' });
+  await page.waitForFunction(() => ctnDocs.get('h_cif'));
+  // si torna al Portafoglio in chiaro di prima, per i controlli che seguono
+  await page.evaluate(async prima => {
+    for (const d of window.__fake.docs('contenitori')) await db.collection('contenitori').doc(d.id).delete();
+    ctnBlocca(); ctnCifraDoc = null; ctnProvato = false; ctnCifraNota = ''; CTN_KDF_ITER = 600000;
+    for (const { id, ...d } of prima) window.__fake.put('contenitori', id, d);
+  }, prima);
+  await page.waitForFunction(n => ctnDocs.size === n && !ctnDocs.has('h_cif'), prima.length);
 });
 
 await ctx.close();
