@@ -215,9 +215,9 @@ Campi principali:
   Si applica al ponderato delle aperte e al "da spedire" delle confermate (deliberato, o
   offerta, meno ordinato; sezione "Confermate ancora da spedire"). Senza ripartizione: anno di
   chiusura prevista (aperte) o anno in corso (confermate); quote di anni passati -> anno in
-  corso. Fatturato reale = ordini (DDT) per data. Card "Budget di fatturato"
+  corso. Fatturato reale = ordini (DDT) per data. Card "Budget di vendita" (fino al 2026-12-21 "Budget di fatturato": rinominato perche' si confondeva con le fatture dell'utente all'azienda, che stanno in Fatturazione; per la stessa ragione "Venduto" al posto di "Fatturato" in Forecast e Report)
   (`settings.budget`): fatturato reale + confermato da spedire + forecast dell'anno.
-  Tile "Conferme d'ordine" (commesse confermate nell'anno) e "Fatturato stimato".
+  Tile "Conferme d'ordine" (commesse confermate nell'anno) e "Venduto stimato".
   "⬇ Scarica PDF" (`exportForecastPdf`): report A4 orizzontale con html2pdf.js (cdnjs, caricato al
   bisogno; il PDF e' un'immagine, testo non selezionabile): riepilogo, budget e tabella per anno
   come a video, poi tabelle "Commesse aperte" e "Confermate ancora da spedire". Le tabelle sono

@@ -2579,7 +2579,7 @@ function trendCardHtml(){
   const last = data[n-1];
   return `<div class="card" id="fcTrend" style="margin-top:14px;">${head}
     <div class="trend-legend">
-      <span><i class="trend-sw stima"></i>Fatturato stimato ${budgetYear}${last.stima!=null ? ` <strong>${eurShort(last.stima)}</strong>` : ''}</span>
+      <span><i class="trend-sw stima"></i>Venduto stimato ${budgetYear}${last.stima!=null ? ` <strong>${eurShort(last.stima)}</strong>` : ''}</span>
       <span><i class="trend-sw ponderato"></i>Forecast ponderato (tutte le aperte) <strong>${eurShort(last.ponderato)}</strong></span>
       ${budget ? `<span><i class="trend-sw budget"></i>Budget ${budgetYear} <strong>${eurShort(budget)}</strong></span>` : ''}
     </div>
@@ -2595,7 +2595,7 @@ function trendCardHtml(){
     </div>
     ${n===1 ? '<div class="fc-note" style="margin-top:6px;">Per ora c\'è solo il mese in corso: la linea si forma dal mese prossimo.</div>' : ''}
     <details class="trend-table"><summary class="fc-note">Vedi i valori</summary>
-      <div class="rep-table"><div class="trend-trow trend-th"><span>Mese</span><span>Fatturato stimato ${budgetYear}</span><span>di cui fatturato</span><span>Forecast ponderato</span><span>Aperte</span></div>
+      <div class="rep-table"><div class="trend-trow trend-th"><span>Mese</span><span>Venduto stimato ${budgetYear}</span><span>di cui spedito</span><span>Forecast ponderato</span><span>Aperte</span></div>
       ${data.slice().reverse().map(d=>`<div class="trend-trow"><span>${monthLabel(d.mese)}</span><span>${fmtEuro(d.stima)}</span><span>${fmtEuro(d.fatturato)}</span><span>${fmtEuro(d.ponderato)}</span><span>${d.aperte ?? '—'}</span></div>`).join('')}</div>
     </details>
   </div>`;
@@ -2607,9 +2607,9 @@ function bindTrend(){
   const show = el=>{
     const d = data[+el.dataset.trendI]; if(!d) return;
     tip.innerHTML = `<strong>${esc(monthLabel(d.mese))}</strong>
-      <div><i class="trend-sw stima"></i>Fatturato stimato ${budgetYear}: ${fmtEuro(d.stima)}</div>
+      <div><i class="trend-sw stima"></i>Venduto stimato ${budgetYear}: ${fmtEuro(d.stima)}</div>
       <div><i class="trend-sw ponderato"></i>Forecast ponderato: ${fmtEuro(d.ponderato)}</div>
-      <div class="fc-note">di cui fatturato: ${fmtEuro(d.fatturato)} · ${d.aperte ?? 0} commesse aperte</div>`;
+      <div class="fc-note">di cui spedito: ${fmtEuro(d.fatturato)} · ${d.aperte ?? 0} commesse aperte</div>`;
     tip.classList.remove('hidden');
     const plot = el.parentElement.getBoundingClientRect(), r = el.getBoundingClientRect();
     const cx = r.left + r.width/2 - plot.left;
@@ -5417,7 +5417,7 @@ function repNoteText(k){ return rep.edits[k.id] != null ? rep.edits[k.id] : [k.n
 function repActLabel(k){ return `${fmtDate(k.data)} · ${isMeet(k) ? 'Incontro' : k.appuntamento ? 'Telefonata, fissato appuntamento' : 'Telefonata'+(k.esito ? ' ('+k.esito+')' : '')}`; }
 function repSalesRows(d){
   const pct = (v, b)=>b ? Math.round(v * 100 / b)+'%' : '—';
-  return [['Conferme d\'ordine', d.conf], ['Fatturato (merce spedita)', d.fatt]].map(([l, v])=>({ l, v, pct: pct(v, d.budget), proj: v / d.frac, projPct: pct(v / d.frac, d.budget) }));
+  return [['Conferme d\'ordine', d.conf], ['Venduto (merce spedita)', d.fatt]].map(([l, v])=>({ l, v, pct: pct(v, d.budget), proj: v / d.frac, projPct: pct(v / d.frac, d.budget) }));
 }
 function reportView(){
   if(!rep) repSetPeriod('week');
@@ -5463,7 +5463,7 @@ function reportView(){
       ${g.other.length ? `<div class="rep-group">Altri contatti</div>${g.other.map(noteItem).join('')}` : ''}
     </div>
     <div class="card"><h3>Venduto ${d.year} rispetto all'obiettivo${d.budget ? ` di ${fmtEuro(d.budget)}` : ''}</h3>
-      ${d.budget ? '' : '<div class="fc-note" style="color:var(--danger);">Obiettivo annuale non impostato: inseriscilo nel Forecast (Budget di fatturato).</div>'}
+      ${d.budget ? '' : '<div class="fc-note" style="color:var(--danger);">Obiettivo annuale non impostato: inseriscilo nel Forecast (Budget di vendita).</div>'}
       <div class="rep-sales">
         <div class="rep-sales-row rep-sales-h"><span></span><span>A oggi</span><span>Sui 12 mesi</span></div>
         ${sales.map(s=>`<div class="rep-sales-row"><span>${s.l}</span><span><strong>${fmtEuro(s.v)}</strong>${d.budget ? `<small>${s.pct} dell'obiettivo</small>` : ''}</span><span><strong>${fmtEuro(s.proj)}</strong>${d.budget ? `<small>${s.projPct} dell'obiettivo</small>` : ''}</span></div>`).join('')}
@@ -11349,7 +11349,7 @@ function forecastSummaryHtml(){
       ${tile('Commesse aperte', String(open.length), `offerte per ${fmtEuro(offerte)}`)}
       ${tile('Forecast ponderato', fmtEuro(ponderato), offerte ? `${Math.round(ponderato*100/offerte)}% del valore in offerta` : '')}
       ${tile(`Conferme d'ordine ${year}`, fmtEuro(confermato), 'commesse confermate nell\'anno')}
-      ${tile(`Fatturato stimato ${year}`, fmtEuro(estimateInYear(year)), `spedito + da spedire + forecast nel ${year}`)}
+      ${tile(`Venduto stimato ${year}`, fmtEuro(estimateInYear(year)), `spedito + da spedire + forecast nel ${year}`)}
     </div>
     ${senzaImporto ? `<div style="font-size:12.5px;color:var(--danger);margin-top:8px;">${senzaImporto} ${senzaImporto===1 ? 'commessa aperta non ha' : 'commesse aperte non hanno'} l'importo dell'offerta: non ${senzaImporto===1 ? 'entra' : 'entrano'} nel forecast.</div>` : ''}`;
 }
@@ -11363,7 +11363,7 @@ function budgetFiguresHtml(){
   const fatt = invoicedInYear(budgetYear), ship = toShipInYear(budgetYear), fc = weightedInYear(budgetYear);
   const stima = fatt + ship + fc;
   const legend = `<div class="budget-legend">
-      <span><i class="budget-inv"></i>Fatturato (merce spedita) <strong>${fmtEuro(fatt)}</strong>${budget ? ` · ${Math.round(fatt*100/budget)}%` : ''}</span>
+      <span><i class="budget-inv"></i>Venduto (merce spedita) <strong>${fmtEuro(fatt)}</strong>${budget ? ` · ${Math.round(fatt*100/budget)}%` : ''}</span>
       <span><i class="budget-ship"></i>Confermato da spedire nel ${budgetYear} <strong>${fmtEuro(ship)}</strong></span>
       <span><i class="budget-fc"></i>Forecast nel ${budgetYear} <strong>${fmtEuro(fc)}</strong></span>
     </div>`;
@@ -11377,8 +11377,8 @@ function budgetFiguresHtml(){
   const pin = (v, cls, arrow, text)=>{ const x = Math.max(0, Math.min(100, v*100/budget));
     return `<span class="budget-pin ${cls}" style="left:${x}%;">${arrow}</span><span class="budget-mark ${cls}" style="left:${x}%;transform:translateX(${x>70 ? 'calc(-100% - 8px)' : '8px'});">${text}</span>`; };
   const at = v=>{ const x = Math.max(0, Math.min(100, v*100/budget)); return `left:${x}%;transform:translateX(${x<12 ? '0' : x>88 ? '-100%' : '-50%'});`; };
-  return `<div class="budget-marks top">${pin(fatt, 'inv', '▼', `Fatturato ${eur0(fatt)}`)}</div>
-    <div class="budget-track" title="Fatturato ${fmtEuro(fatt)} · da spedire ${fmtEuro(ship)} · forecast ${fmtEuro(fc)}">
+  return `<div class="budget-marks top">${pin(fatt, 'inv', '▼', `Venduto ${eur0(fatt)}`)}</div>
+    <div class="budget-track" title="Venduto ${fmtEuro(fatt)} · da spedire ${fmtEuro(ship)} · forecast ${fmtEuro(fc)}">
       <div class="budget-inv" style="width:${w[0]}%;"></div><div class="budget-ship" style="width:${w[1]}%;"></div><div class="budget-fc" style="width:${w[2]}%;"></div>
       ${[25,50,75].map(t=>`<i class="budget-tick" style="left:${t}%;"></i>`).join('')}
     </div>
@@ -11386,8 +11386,8 @@ function budgetFiguresHtml(){
     <div class="budget-axis">${[0,25,50,75,100].map(t=>`<span class="${t%50 ? 'q' : ''}" style="${at(budget*t/100)}">${eur0(budget*t/100)}</span>`).join('')}</div>
     ${legend}
     <div class="budget-msg ${gap<=0 ? 'ok' : ''}">${gap<=0
-      ? `Budget raggiunto: ${fmtEuro(-gap)} di fatturato oltre l'obiettivo (${pc(fatt)}%).`
-      : `Mancano <strong>${fmtEuro(gap)}</strong> di fatturato al budget. Con le confermate da spedire e il forecast la stima è ${fmtEuro(stima)} (${pc(stima)}% del budget)${gapAll<=0
+      ? `Budget raggiunto: ${fmtEuro(-gap)} di venduto oltre l'obiettivo (${pc(fatt)}%).`
+      : `Mancano <strong>${fmtEuro(gap)}</strong> di venduto al budget. Con le confermate da spedire e il forecast la stima è ${fmtEuro(stima)} (${pc(stima)}% del budget)${gapAll<=0
           ? ': obiettivo alla portata.'
           : `: servono altri ${fmtEuro(gapAll)} di nuove trattative.`}`}</div>`;
 }
@@ -11395,7 +11395,7 @@ function budgetCardHtml(){
   const b = budgetOf(budgetYear);
   return `<div class="card" style="margin-top:14px;" id="fcBudget">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-      <h3 style="margin:0;">Budget di fatturato</h3>
+      <h3 style="margin:0;">Budget di vendita</h3>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <select id="budgetYear" style="width:auto;">${budgetYears().map(y=>`<option ${y===budgetYear?'selected':''}>${y}</option>`).join('')}</select>
         <input id="budgetInput" inputmode="decimal" placeholder="Es. 200.000" value="${b!=null ? fmtBudget(b) : ''}" style="width:150px;"> €
@@ -11472,7 +11472,7 @@ function forecastRowsHtml(){
           <div style="display:flex;align-items:center;gap:4px;"><input type="number" class="fc-prob" min="0" max="100" step="5" inputmode="numeric" value="${pr.value}" style="max-width:84px;"> %</div></div>
         <div class="fc-c-w"><label>Ponderato</label><div class="fc-amount fc-weighted">${p.importoOfferta!=null ? fmtEuro(forecastWeighted(p)) : '—'}</div></div>
         <div class="fc-c-close"><label>Chiusura<span class="fc-long"> prevista</span></label><input type="month" class="fc-close" value="${esc(p.chiusuraPrevista||'')}" style="max-width:170px;"></div>
-        <div class="fc-split-cell"><label>Fatturato previsto per anno</label>${splitInputsHtml(p)}</div>
+        <div class="fc-split-cell"><label>Venduto previsto per anno</label>${splitInputsHtml(p)}</div>
       </div>
     </div>`;
   }).join('');
@@ -11525,15 +11525,15 @@ function forecastReportHtml(){
   return `<div class="fc-report">
     <div class="rep-head"><div><div class="rep-title">Forecast commerciale</div><div class="rep-sub">Situazione al ${fmtDate(todayISO())}</div></div><div class="rep-brand">Registro Chiamate</div></div>
     ${forecastSummaryHtml()}
-    <div class="card rep-keep" style="margin-top:14px;"><h3 style="margin:0;">Budget di fatturato ${budgetYear}${budget ? `: ${fmtEuro(budget)}` : ''}</h3>${budgetFiguresHtml()}</div>
+    <div class="card rep-keep" style="margin-top:14px;"><h3 style="margin:0;">Budget di vendita ${budgetYear}${budget ? `: ${fmtEuro(budget)}` : ''}</h3>${budgetFiguresHtml()}</div>
     <div class="card rep-keep" style="margin-top:14px;"><h3>Forecast ponderato per anno</h3>${forecastQuartersHtml()}</div>
     ${open.length ? tableCard('rep-open', `Commesse aperte (${open.length})`,
-        row(['ID','Progetto','Fase','Offerta','Prob.','Ponderato','Chiusura prevista','Fatturato per anno'].map((h, i)=>cell(h, [3,4,5].includes(i) ? 'num' : '')), 'rep-th'),
+        row(['ID','Progetto','Fase','Offerta','Prob.','Ponderato','Chiusura prevista','Venduto per anno'].map((h, i)=>cell(h, [3,4,5].includes(i) ? 'num' : '')), 'rep-th'),
         openRows,
         row([cell(''), cell('Totale'), cell(''), cell(fmtEuro(sum(open, p=>p.importoOfferta)), 'num'), cell(''), cell(fmtEuro(sum(open, forecastWeighted)), 'num'), cell(''), cell('')], 'rep-tot'))
       : '<div class="rep-section"><h3>Commesse aperte</h3><div class="fc-note">Nessuna commessa aperta.</div></div>'}
     ${ship.length ? tableCard('rep-ship', `Confermate ancora da spedire (${ship.length})`,
-        row(['ID','Progetto','Deliberato','Spedito','Da spedire','Fatturato per anno'].map((h, i)=>cell(h, [2,3,4].includes(i) ? 'num' : '')), 'rep-th'),
+        row(['ID','Progetto','Deliberato','Spedito','Da spedire','Venduto per anno'].map((h, i)=>cell(h, [2,3,4].includes(i) ? 'num' : '')), 'rep-th'),
         shipRows,
         row([cell(''), cell('Totale'), cell(fmtEuro(sum(ship, supplyBase)), 'num'), cell(''), cell(fmtEuro(sum(ship, toShip)), 'num'), cell('')], 'rep-tot'))
       : '<div class="rep-section"><h3>Confermate ancora da spedire</h3><div class="fc-note">Nessuna commessa confermata con merce ancora da spedire.</div></div>'}
@@ -11569,7 +11569,7 @@ function forecastView(){
       <h2 style="margin:0;">Forecast</h2>
       <button class="btn secondary small" id="fcPdfBtn">⬇ Scarica PDF</button>
     </div>
-    <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">Commesse aperte con la probabilità di chiusura che stimi: il valore ponderato (offerta × probabilità) dà un obiettivo verosimile su ciò che oggi è in corso. Per ogni commessa puoi indicare come si distribuirà il fatturato tra quest'anno e i prossimi.</div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:14px;">Commesse aperte con la probabilità di chiusura che stimi: il valore ponderato (offerta × probabilità) dà un obiettivo verosimile su ciò che oggi è in corso. Per ogni commessa puoi indicare come si distribuirà il venduto tra quest'anno e i prossimi.</div>
     <div id="fcSummary">${forecastSummaryHtml()}</div>
     ${budgetCardHtml()}
     ${trendCardHtml()}
