@@ -283,6 +283,17 @@ Campi principali:
   "Annulla consegna" la toglie (e svuota merceCantiere se era quella data e nessun altro ordine).
   Badge `delBadge` (e nel menu) = consegne di oggi o in ritardo non segnate (`deliveriesDue`).
   `delEdit` = modulo aperto (blocca i ridisegni automatici in `canAutoRender`).
+- **Verifica della merce** (2026-12-22, blocco omonimo prima di "Invito Outlook"): l'ordine del cliente (= offerta Schöck
+  firmata e rispedita, viene prima) si confronta per codice articolo con la conferma d'ordine / DDT registrata in
+  `ordini[]`. L'utente chiama "DDT" la conferma d'ordine; un vero DDT di trasporto non e' ancora mai stato visto.
+  `ordini[].verifica` {righe chieste, file, il, recuperi [{codice, qta, con: id ordine | '' = non serve piu', il, auto?}]};
+  il mancante si calcola (`verificaOrdine`), non si salva. Merce rimasta (`merceRimasta`): scheda progetto, Consegne
+  (riquadro in cima e sulle consegne dello stesso cantiere), Oggi -> Da fare, avviso sull'ordine nuovo. I pezzi in piu' di
+  un ordine confrontato coprono da soli il mancante dei precedenti (`recuperiAuto`); altrimenti "Segna caricata".
+  Lettura: "Leggi da PDF" (anche piu' file insieme), "Verifica merce" sull'ordine, fase "Conferma d'ordine"; a mano se e' una
+  scansione. `pdfTipo` distingue offerta e conferma. L'offerta firmata arriva spesso ristampata, con i caratteri sostituiti:
+  `pdfDecifra` li ricostruisce dal pie' di pagina Schöck (`PDF_PIEDE`, da aggiornare se cambia); la sigla in grassetto
+  non si legge, si prende dalla conferma. Tutto nel browser. Test: `--solo=testo` esegue solo i test con quel nome.
 - **Fatturazione provvigioni** (voce di menu "Fatturazione" sotto Commesse, dopo Consegne, `view='fatt'`, blocco
   omonimo, 2026-10-21; fino al 2026-12-21 era una scheda di Consegne. In cima alla pagina "Fatturato dell'anno": totale,
   grafico mese per mese, obiettivo di pareggio; poi la fattura del mese; richiesta dell'utente; modello: il

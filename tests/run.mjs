@@ -156,7 +156,10 @@ async function openApp({ width = 1280, height = 900 } = {}) {
   return { ctx, page };
 }
 
+// --solo=testo: solo i test con quel testo nel nome (prova veloce; diversi test usano i dati dei precedenti, quindi il giro completo resta quello che conta)
+const solo = (process.argv.find(x => x.startsWith('--solo=')) || '').slice(7);
 async function test(name, fn) {
+  if (solo && !name.includes(solo)) return;
   const before = errors.length;
   const t0 = Date.now();
   try {
@@ -703,6 +706,100 @@ await test('fasi: PDF della conferma d\'ordine sulla timeline, data dell\'ordine
   expect(d.allegati.length === 2 && d.fasi.confermaOrdine === daysAgo(5) && !(await page.$('#ordNumero')), 'secondo allegato: ' + JSON.stringify([d.fasi, d.allegati]));
   await page.evaluate(async () => { hideNotice(); await db.collection('projects').doc('pco').delete(); });
   await page.waitForFunction(() => !projects.some(p => p.id === 'pco'));
+});
+
+await test('verifica della merce: ordine firmato e conferma a confronto, merce rimasta fino al viaggio che la porta', async () => {
+  // offerta firmata "ristampata": caratteri sostituiti, la P sparita, il 7 che nel pie' di pagina non c'e'
+  const dec = await page.evaluate(() => {
+    const piede = PDF_PIEDE.map(r => r.join('').replace(/\*/g, 'x')), righe = ['Progetto nr. 4800055', "Prezzi indicati nell'offerta", '10 1211117', 'Isokorb T K', 'Prezzo|100|PZ|11,00|1.100,00', 'Sconto extra|-10,00|%|1.100,00|-110,00', 'Prezzo netto|100|PZ|9,90|990,00', 'Totale merce|990,00'];
+    const tab = new Map(), cod = c => { if (!tab.has(c)) tab.set(c, String.fromCharCode(0x2200 + tab.size)); return tab.get(c); }, items = [];
+    [...righe, ...piede.map(t => t + '  ')].forEach((t, i) => { let x = 20; [...t].forEach(c => { if (c === '|') { x += 30; return; } if (c !== 'P') items.push({ str: cod(c), width: 5, transform: [1, 0, 0, 1, x, 800 - i * 12] }); x += 5; }); });
+    const l = pdfDecifra(items); return l && { r: parseOrderConfirmation(l), l };
+  });
+  expect(dec && dec.r.tipo === 'offerta' && dec.r.progetto === '4800055' && dec.r.totaleMerce === 990 && dec.r.righe.length === 1 && dec.r.righe[0].codice === '1211117' && dec.r.righe[0].qta === 100 && dec.r.righe[0].um === 'PZ' && dec.r.righe[0].prezzo === 9.9, 'offerta ristampata: ' + JSON.stringify(dec));
+  expect(await page.evaluate(() => pdfDecifra([...'Un testo qualsiasi che non ha niente a che vedere con il documento atteso, lungo abbastanza'].map((c, i) => ({ str: c, width: 5, transform: [1, 0, 0, 1, i * 5, 100] })))) === null, 'un testo estraneo non va decifrato');
+
+  await page.evaluate(d => window.__fake.put('projects', 'pme', { codice: '4800055', nome: 'Torre Merce', via: 'Via Roma 9', citta: 'Torino', partecipanti: [], fasi: { richiesta: d }, createdAt: 4, updatedAt: 4 }), daysAgo(60));
+  await page.waitForFunction(() => projects.some(p => p.id === 'pme'));
+  await show_(page, 'projectDetail', "selectedProjectId='pme'");
+  const it = iso => iso.split('-').reverse().join('.'), doc = () => page.evaluate(() => window.__fake.docs('projects').find(p => p.id === 'pme'));
+  const eur = n => n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+,)/g, '.'), tot = a => eur(a.reduce((s, x) => s + x[1] * 10, 0));
+  const file = (name, righe) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(fakeLinesPdf(righe), 'latin1') });
+  const art = (a, netto) => a.flatMap(([c, q, d], i) => [`${(i + 1) * 10} ${c}`, `Isokorb T ${d}`, ...(netto ? [`Prezzo ${q} PZ 11,00 ${eur(q * 11)}`] : []), `Prezzo netto ${q} PZ 10,00 ${eur(q * 10)}`]);
+  const conferma = (name, num, data, a) => file(name, ["Conferma d'ordine", 'Ordine nr. ' + num, 'Data ' + it(data), 'Progetto nr. 4800055', 'Pos. Codice articolo', ...art(a), 'Totale merce ' + tot(a)]);
+  const offerta = (name, prog, a) => file(name, ['Schoeck', 'Offerta nr. 20900001', 'Data ' + it(daysAgo(20)), 'Progetto nr. ' + prog, 'Pos. Codice articolo', ...art(a, true), 'Totale merce ' + tot(a)]);
+  const scegli = async (sel, files) => { const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 5000 }), page.click(sel)]); await fc.setFiles(files); };
+  // insieme: conferma e ordine firmato -> confronto prima di salvare
+  await scegli('#ordPdfBtn', [offerta('firmata.pdf', '4800055', [['1211111', 100, 'K-M7'], ['1211112', 24, 'K-M9'], ['1211113', 40, 'D-MM2']]), conferma('conferma.pdf', '901', daysAgo(10), [['1211111', 75, 'K-M7'], ['1211112', 24, 'K-M9'], ['1211113', 30, 'D-MM2']])]);
+  await page.waitForSelector('.pdf-info .merce-tab', { timeout: 15000 });
+  let txt = await page.innerText('.pdf-info .merce-box');
+  expect(/1211111\s+100\s+75\s+25/.test(txt) && /1211113\s+40\s+30\s+10/.test(txt) && !txt.includes('1211112'), 'confronto prima di salvare:\n' + txt);
+  await page.click('#ordSaveBtn');
+  await page.waitForSelector('.order-item .merce-warn');
+  let d = await doc();
+  expect(d.ordini[0].verifica.righe.length === 3 && d.ordini[0].verifica.righe[0].qta === 100 && d.ordini[0].importo === 1290, 'ordine salvato: ' + JSON.stringify(d.ordini));
+  await page.waitForFunction(() => (window.__fake.docs('projects').find(p => p.id === 'pme').allegati || []).length === 2, null, { timeout: 15000 });
+  if (shotsDir) await page.screenshot({ path: path.join(shotsDir, 'verifica-merce-telefono.png'), fullPage: true });
+  // promemoria in Oggi e in Consegne
+  txt = await show_(page, 'agenda');
+  expect(/Merce rimasta da caricare \(1\)[\s\S]*Torre Merce[\s\S]*25 pz Isokorb T K-M7[\s\S]*10 pz Isokorb T D-MM2/.test(txt), 'manca in Oggi:\n' + txt.slice(0, 1500));
+  txt = await show_(page, 'deliveries');
+  expect(/Merce rimasta da caricare[\s\S]*Torre Merce[\s\S]*25 pz[\s\S]*ordine n° 901/.test(txt), 'manca in Consegne:\n' + txt.slice(0, 900));
+  // senza un ordine successivo non si segna per sbaglio
+  await page.click('.merce-card [data-merce="carica"]'); await page.click('[data-merce="salva-carica"]');
+  expect(/Scegli l'ordine/.test(await page.textContent('[data-merce-err]')) && !(await doc()).ordini[0].verifica.recuperi.length, 'recupero salvato senza scegliere l\'ordine');
+  await page.click('[data-merce="chiudi"]');
+  // ordine nuovo: avviso, e i pezzi in piu' della sua conferma coprono da soli una parte del mancante
+  await show_(page, 'projectDetail', "selectedProjectId='pme'");
+  await scegli('#ordPdfBtn', [conferma('conferma2.pdf', '902', daysAgo(2), [['1211111', 45, 'K-M7'], ['1211112', 5, 'K-M9']]), offerta('firmata2.pdf', '4800055', [['1211111', 20, 'K-M7'], ['1211112', 5, 'K-M9']])]);
+  await page.waitForSelector('.merce-nuovo', { timeout: 15000 });
+  expect(/25 pz Isokorb T K-M7/.test(await page.innerText('.merce-nuovo')) && !(await page.$('#ordRecupera')), 'avviso sull\'ordine nuovo');
+  await page.click('#ordSaveBtn');
+  await page.waitForFunction(() => (projects.find(p => p.id === 'pme').ordini || []).length === 2 && !document.getElementById('ordNumero'));
+  d = await doc();
+  let o1 = d.ordini.find(o => o.numero === '901'), o2 = d.ordini.find(o => o.numero === '902');
+  expect(o1.verifica.recuperi.length === 1 && o1.verifica.recuperi[0].qta === 25 && o1.verifica.recuperi[0].con === o2.id, 'recupero automatico: ' + JSON.stringify(o1.verifica.recuperi));
+  const resta = () => page.evaluate(() => merceRimasta(projects.find(p => p.id === 'pme')).map(x => [x.o.numero, x.v.resta.map(y => [y.codice, y.resta])]));
+  expect(JSON.stringify(await resta()) === '[["901",[["1211113",10]]]]', 'merce ancora da caricare: ' + JSON.stringify(await resta()));
+  // il resto segnato a mano, prima in parte
+  await page.click(`[data-merce-key="pme|${o1.id}"] [data-merce="carica"]`);
+  await page.fill('[data-merce-q="1211113"]', '12'); await page.click('[data-merce="salva-carica"]');
+  expect(/più pezzi di quelli rimasti/.test(await page.textContent('[data-merce-err]')), 'accettati piu\' pezzi di quelli rimasti');
+  await page.fill('[data-merce-q="1211113"]', '4'); await page.click('[data-merce="salva-carica"]');
+  await page.waitForFunction(() => { const v = merceRimasta(projects.find(p => p.id === 'pme')); return v.length === 1 && v[0].v.resta[0].resta === 6; });
+  await page.click(`[data-merce-key="pme|${o1.id}"] [data-merce="carica"]`);
+  await page.selectOption('[data-merce-con]', ''); await page.click('[data-merce="salva-carica"]');
+  await page.waitForFunction(() => !merceRimasta(projects.find(p => p.id === 'pme')).length);
+  expect(!(await show_(page, 'deliveries')).includes('Merce rimasta da caricare'), 'il promemoria resta anche a merce sistemata');
+  // eliminando l'ordine che l'aveva portata, la merce torna da caricare
+  await page.evaluate(id => { const p = projects.find(p => p.id === 'pme'); return saveProjectOrders(p, p.ordini.filter(o => o.id !== id)); }, o2.id);
+  await page.waitForFunction(() => projects.find(p => p.id === 'pme').ordini.length === 1);
+  expect(JSON.stringify(await resta()) === '[["901",[["1211111",25],["1211113",4]]]]', 'dopo l\'eliminazione: ' + JSON.stringify(await resta()));
+  // quantita' corrette a mano; poi offerta di un altro progetto rifiutata
+  await show_(page, 'projectDetail', "selectedProjectId='pme'");
+  await page.click(`[data-merce-key="pme|${o1.id}"] [data-merce="mano"]`);
+  await page.fill('[data-merce-q="1211111"]', '75'); await page.fill('[data-merce-q="1211113"]', '30'); await page.click('[data-merce="salva-mano"]');
+  await page.waitForFunction(() => /Merce completa: tutti i 3/.test(document.querySelector('.order-item').innerText));
+  await page.click(`[data-merce-key="pme|${o1.id}"] [data-merce="togli"]`);
+  await page.waitForSelector('[data-merce="scegli"]'); await page.click('[data-merce="scegli"]');
+  await scegli('[data-merce="pdf"]', [offerta('altra.pdf', '4899999', [['1211111', 100, 'K-M7']])]);
+  await page.waitForFunction(() => /progetto 4899999/.test((document.querySelector('.merce-box .pdf-warn') || {}).textContent || ''), null, { timeout: 15000 });
+  expect(!(await doc()).ordini[0].verifica, 'confronto salvato con l\'offerta di un altro progetto');
+  await page.evaluate(async () => { merceForm = null; hideNotice(); await db.collection('projects').doc('pme').delete(); });
+  await page.waitForFunction(() => !projects.some(p => p.id === 'pme'));
+  // tutti e due insieme sulla fase "Conferma d'ordine": modulo compilato con il confronto; l'offerta non diventa un ordine
+  await page.evaluate(d => window.__fake.put('projects', 'pme', { codice: '4800055', nome: 'Torre Merce', partecipanti: [], fasi: { richiesta: d }, createdAt: 4, updatedAt: 4 }), daysAgo(60));
+  await page.waitForFunction(() => projects.some(p => p.id === 'pme'));
+  await show_(page, 'projectDetail', "selectedProjectId='pme'");
+  await apriFase(page, 'confermaOrdine');
+  await scegli('#main [data-phase-attach="pme|confermaOrdine"]', [offerta('firmata.pdf', '4800055', [['1211111', 100, 'K-M7']]), conferma('conferma.pdf', '903', daysAgo(3), [['1211111', 90, 'K-M7']])]);
+  await page.waitForSelector('.pdf-info .merce-tab', { timeout: 15000 });
+  expect(await page.inputValue('#ordNumero') === '903' && /1211111\s+100\s+90\s+10/.test(await page.innerText('.pdf-info .merce-tab')), 'confronto dalla timeline');
+  await page.click('#ordSaveBtn');
+  await page.waitForFunction(() => { const p = projects.find(p => p.id === 'pme'); return (p.ordini || []).length === 1 && merceRimasta(p).length === 1; });
+  expect((await doc()).allegati.length === 2, 'allegati ripetuti salvando: ' + JSON.stringify((await doc()).allegati));
+  await page.evaluate(async () => { merceForm = null; hideNotice(); await db.collection('projects').doc('pme').delete(); });
+  await page.waitForFunction(() => !projects.some(p => p.id === 'pme'));
 });
 
 await test('cosa fare in zona e la mia posizione sulla mappa', async () => {

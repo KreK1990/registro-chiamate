@@ -890,6 +890,20 @@ details[open] > summary .part-toggle::before{content:"\25BE  ";}
 .order-sub{grid-area:sub;font-size:12.5px;color:var(--muted);}
 .order-done{color:var(--accent);font-weight:600;}
 .order-actions{grid-area:actions;display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;}
+.merce-box{grid-column:1/-1;font-size:13px;margin-top:6px;}
+.order-item .merce-box{padding:8px 10px;background:var(--bg);border-radius:2px;}
+.merce-box .del-form{background:var(--panel);}
+.merce-nuovo{padding:10px 12px;background:var(--bg);border-radius:2px;}
+.merce-warn{color:var(--danger);font-size:13px;}
+.merce-ok{color:var(--success,#2e7d32);font-weight:600;}
+.merce-tab{margin:4px 0;}
+.merce-r{display:grid;grid-template-columns:minmax(0,1fr) 52px 74px 60px;gap:8px;padding:4px 0;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;}
+.merce-r > :not(:first-child){text-align:right;}
+.merce-r small{display:block;color:var(--muted);}
+.merce-h{font-size:12px;color:var(--muted);}
+.merce-q{display:flex;align-items:center;gap:8px;margin:0 0 6px !important;font-weight:400;}
+.merce-q input{width:80px;flex:none;text-align:right;}
+.merce-act{margin:6px 0;}
 .order-form{background:var(--bg);padding:10px 12px;border-radius:2px;margin:8px 0;}
 .appt-search{display:flex;gap:8px;align-items:center;margin:0 0 14px;}
 .appt-search input{flex:1;}
@@ -2420,7 +2434,8 @@ function todoCardHtml(){
   const segIds = new Set(segDue().map(s=>s.contactId));   // chi ha un cantiere segnalato da risentire sta li'
   const chase = offersToChase(), stalled = stalledProjects().filter(x=>!waitingIds.has(x.p.id)), recall = contactsToRecall().filter(x=>!segIds.has(x.c.id)), segN = segDue().length;
   const ctnL = ctnOn() ? ctnDaCaricare(ctnState()).filter(x=>!x.arriva) : [];   // Portafoglio: bollette e rette da caricare
-  const total = chase.length + stalled.length + recall.length + segN + ctnL.length;
+  const merce = merceRimastaTutti().length;
+  const total = chase.length + stalled.length + recall.length + segN + ctnL.length + merce;
   const section = (title, hint, rows)=>rows ? `<div class="todo-section"><div class="todo-title">${title}</div><div class="fc-note" style="margin:-2px 0 6px;">${hint}</div>${rows}</div>` : '';
   const chaseRows = chase.map(({p, since, label, days})=>`<div class="todo-row">
       <div class="todo-main">${todoProjLine(p)}
@@ -2448,6 +2463,7 @@ function todoCardHtml(){
     ${section(`Portafoglio: spese da caricare (${ctnL.length})`, 'bollette e rette che di solito a quest\'ora sono già pagate', ctnL.length ? `<div class="todo-row"><div class="todo-main">${ctnL.slice(0, 6).map(x=>`<div>${esc(x.voce)} di ${esc(ctnNomeCasa(ctnState(), x.casa).replace(/^Casa /, ''))} · ${monthLabel(x.mese)}</div>`).join('')}${ctnL.length > 6 ? `<div class="fc-note">e altre ${ctnL.length - 6}</div>` : ''}</div>
       <div class="todo-actions"><button class="btn small" data-todo-ctn>Apri il Portafoglio</button></div></div>` : '')}
     ${section(`Cantieri segnalati da risentire (${segN})`, 'lavori accennati dai clienti, arrivata la data di ricontatto', segTodoRows())}
+    ${section(`Merce rimasta da caricare (${merce})`, 'chiesta dal cliente ma non partita con l\'ordine: va sul primo viaggio utile', merceTodoRows())}
     ${section(`Offerte da sollecitare (${chase.length})`, `presentate da almeno ${todoDays('sollecito')} giorni senza conferma`, chaseRows)}
     ${section(`Commesse ferme (${stalled.length})`, `prima dell'offerta, nessun passo avanti da ${todoDays('ferma')} giorni`, stalledRows)}
     ${section(`Da ricontattare (${recall.length})`, `clienti senza progetti in corso, non sentiti da ${todoDays('ricontatto')} giorni (${todoDays('nonRaggiunto')} se non raggiunti, ${todoDays('dopoMail')} dopo una mail)`, recallRows)}
@@ -2650,6 +2666,71 @@ function pdfItemsToLines(items){
   });
   return rows.sort((a,b)=>b.y - a.y).map(r=>r.parts.sort((a,b)=>a.x - b.x).map(p=>p.s.trim()).join(' ').replace(/\s+/g,' ').trim());
 }
+// PDF ristampati (tipico dell'offerta firmata e rispedita dal cliente): il testo c'e' ma i caratteri sono sostituiti
+// con altri, diversi pagina per pagina. Il pie' di pagina Schöck e' sempre lo stesso: si cerca la riga che gli
+// corrisponde lettera per lettera (stessa lunghezza, stesse ripetizioni) e se ne ricava la tabella dei caratteri.
+// Le parti in grassetto (sigle, numero dell'offerta) usano altri caratteri e restano illeggibili: '\uFFFD'.
+const PDF_PIEDE = [   // '*' = un carattere qualsiasi (IBAN e nomi: il repository e' pubblico)
+  'SCHOECK ITALIA GMBH – S.R.L. con unico socio www.schoeck.com - Email: info.it@schoeck.com CodFisc./P.Iva 02652100211',
+  'Enrico Fermi Str. 18 Südtiroler Sparkasse - Cassa di Risparmio UID/EORI: IT02652100211',
+  '39100 Bozen (BZ) IBAN: IT************************* Cap.Soc. €40.000 interamente versato',
+  'Amministratore: ***********, ****************** BIC/SWIFT: CRBZIT2B090 Numero di iscrizione nel Registro delle',
+  'Eco Contributo "CONAI" corrisposto dove dovuto. Società soggetta a direzione e coordinamento da parte della Schöck AG Imprese di Bolzano: 02652100211'
+].map(t=>[...t.replace(/\s/g, '')]);
+function pdfDecifra(items){   // righe leggibili, o null se il pie' di pagina non si riconosce
+  const rows = [];
+  items.filter(it=>it.str).forEach(it=>{
+    const x = it.transform[4], y = it.transform[5];
+    let row = rows.find(r=>Math.abs(r.y - y) < 2.5);
+    if(!row){ row = { y, parts:[] }; rows.push(row); }
+    row.parts.push({ x, w: it.width || 0, s: it.str });
+  });
+  rows.sort((a,b)=>b.y - a.y).forEach(r=>r.parts.sort((a,b)=>a.x - b.x));
+  let map = null, trovate = 0;
+  const prova = (codici, noto, spazio)=>{
+    if(codici.length!==noto.length) return null;
+    const m = new Map(map || []), inv = new Map([...m].filter(([c])=>c!==spazio).map(([c, t])=>[t, c]));
+    for(let i=0; i<noto.length; i++){
+      if(noto[i]==='*') continue;
+      if(m.has(codici[i]) ? m.get(codici[i])!==noto[i] : inv.has(noto[i])) return null;
+      m.set(codici[i], noto[i]); inv.set(noto[i], codici[i]);
+    }
+    if(spazio) m.set(spazio, ' ');
+    return m;
+  };
+  // prima le righe intere; poi, con i caratteri gia' noti, quelle in cui una lettera (es. la P) e' sparita del tutto
+  const viste = new Set();
+  [PDF_PIEDE, PDF_PIEDE.flatMap(n=>[...new Set(n)].filter(ch=>ch!=='*').map(ch=>n.filter(c=>c!==ch)))].forEach(note=>rows.forEach(r=>{
+    const cod = [...r.parts.map(q=>q.s).join('')].filter(c=>c!==' ');   // anche U+00A0 e simili sono lettere sostituite
+    if(cod.length < 60 || viste.has(r)) return;
+    for(const noto of note){
+      for(const sp of [...new Set(cod)].filter(c=>cod.filter(k=>k===c).length===cod.length - noto.length)){
+        const m = prova(cod.filter(c=>c!==sp), noto, sp);
+        if(m){ map = m; trovate++; viste.add(r); return; }
+      }
+    }
+  }));
+  if(trovate < 3) return null;
+  const testo = ()=>rows.map(r=>{ let out = '', fine = null;
+    r.parts.forEach(q=>{ if(fine!=null && q.x - fine > 2) out += ' '; out += [...q.s].map(c=>c===' ' ? ' ' : map.get(c) || '\uFFFD').join(''); fine = q.x + q.w; });
+    return out.replace(/\s+/g, ' ').trim().replace(/^rezzo\b/, 'Prezzo').replace(/^rogetto nr/, 'Progetto nr').replace(/([\d,]) Z(?= \d)/, '$1 PZ'); });
+  // nel pie' di pagina manca solo il 7: e' l'unico carattere sconosciuto dentro i numeri della tabella
+  if(![...map.values()].includes('7')){
+    const ignoti = new Set();
+    rows.forEach(r=>{ let out = [], fine = null;
+      r.parts.forEach(q=>{ if(fine!=null && q.x - fine > 2) out.push(' '); out.push(...q.s); fine = q.x + q.w; });
+      const t = out.map(c=>c===' ' ? ' ' : map.get(c) || '\uFFFD').join('');
+      const m = /^\s*[\d\uFFFD]{1,4}\s+[\d\uFFFD]{7}\s*$/.exec(t) || /^\s*P?rezzo(?: netto)?\s+[\d.,\uFFFD]+\s+[A-Z]{1,3}\s+[\d.,\uFFFD]+\s+[\d.,\uFFFD]+\s*$/.exec(t);
+      if(m) out.forEach(c=>{ if(c!==' ' && !map.has(c)) ignoti.add(c); });
+    });
+    if(ignoti.size===1) map.set([...ignoti][0], '7');
+  }
+  return testo();
+}
+function pdfTipo(text){
+  if(/Conferma d['’]ordine/i.test(text) || /^Ordine nr\.?\s*\d/m.test(text)) return 'conferma';
+  return /\bOfferta nr\b|\b(?:nel|del)?l['’\uFFFD]offerta\b/i.test(text) ? 'offerta' : '';
+}
 function parseOrderConfirmation(lines){
   const text = lines.join('\n');
   const num = s=>s ? Number(s.replace(/\./g,'').replace(',', '.')) : null;
@@ -2668,6 +2749,8 @@ function parseOrderConfirmation(lines){
     trasporto: num(find(/Spese di trasporto\s+([\d.]+,\d{2})/)),
     imponibile: num(find(/Imponibile\s+([\d.]+,\d{2})/)),
     confermaOrdine: /Conferma d['’]ordine/i.test(text),
+    tipo: pdfTipo(text),   // 'offerta' = offerta Schöck, cioe' l'ordine firmato dal cliente
+    offerta: find(/Offerta nr\.?(?:\/Data:)?\s*(\d+)/),
     righe: parseOrderLines(lines)
   };
 }
@@ -2675,39 +2758,51 @@ async function readOrderPdf(file){
   await loadPdfJs();
   const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   let lines = [];
-  for(let i=1; i<=doc.numPages; i++){ const pg = await doc.getPage(i); lines = lines.concat(pdfItemsToLines((await pg.getTextContent()).items)); }
+  for(let i=1; i<=doc.numPages; i++){ const pg = await doc.getPage(i);     const items = (await pg.getTextContent()).items, l = pdfItemsToLines(items);
+    lines = lines.concat(/schoeck|schöck|isokorb/i.test(l.join(' ')) ? l : pdfDecifra(items) || l); }
   if(!lines.length) throw new Error('il PDF non contiene testo (forse è una scansione): inserisci l\'ordine a mano');
-  return parseOrderConfirmation(lines);
+  return parseOrderConfirmation(lines.map(l=>l.replace(/(Isokorb|Tronsole|Incoterms)Æ/g, '$1®')));   // ® scritto con un'altra codifica in certi PDF
 }
 // Scheda del progetto con il modulo dell'ordine compilato dal PDF letto (`r`). `file` = PDF da allegare al salvataggio,
 // null se e' gia' stato allegato (fase "Conferma d'ordine").
-function openOrderForm(target, r, file, fileName){
+function openOrderForm(target, r, file, fileName, cli){   // cli = { r, file, nome } dell'ordine firmato dal cliente, se c'e'
   const existing = r.numero ? (target.ordini||[]).find(o=>String(o.numero||'')===r.numero) : null;
   const note = [r.riferimento ? `Rif. ${r.riferimento}` : '', r.cliente, r.luogo ? `consegna a ${r.luogo}` : '', r.trasporto ? `trasporto ${fmtNum(r.trasporto)} € escluso` : ''].filter(Boolean).join(' · ');
   const prefill = { data: r.data || todayISO(), numero: r.numero, importo: r.totaleMerce, consegna: r.consegna, note };
   openProject(target.id);
   orderEdit = { projectId: target.id, id: existing ? existing.id : 'new', prefill, file,
-    info: { ...r, fileName, allegato: !file, existing: !!existing, otherProject: r.progetto && r.progetto!==String(target.codice||'') ? r.progetto : '' } };
+    fileCli: (cli && cli.file) || null,
+    info: { ...r, fileName, allegato: !file, existing: !!existing, cliente: cli ? { righe: cli.r.righe, nome: cli.nome, errore: verificaErrore(cli.r, target) } : null, otherProject: r.progetto && r.progetto!==String(target.codice||'') ? r.progetto : '' } };
   renderMain();
   document.getElementById('ordSaveBtn')?.scrollIntoView({ block:'center' });
 }
-// Apre il modulo dell'ordine precompilato. p = progetto (dalla scheda) o null (dall'elenco).
+// Apre il modulo dell'ordine precompilato. p = progetto (dalla scheda) o null (dall'elenco). Si possono scegliere insieme la
+// conferma / DDT e l'ordine firmato dal cliente (offerta): si confrontano; l'offerta da sola si confronta con l'ordine gia' registrato.
 function pickOrderPdf(p){
   const input = document.createElement('input');
-  input.type = 'file'; input.accept = 'application/pdf,.pdf';
+  input.type = 'file'; input.accept = 'application/pdf,.pdf'; input.multiple = true;
   input.addEventListener('change', async ()=>{
-    const file = input.files && input.files[0];
-    if(!file) return;
-    let r;
-    try{ r = await readOrderPdf(file); }catch(e){ alert('Impossibile leggere il PDF: '+(e.message||e)); return; }
-    if(!r.numero && !r.totaleMerce && !r.progetto){ alert('Nel PDF non ho trovato i dati di una conferma d\'ordine Schöck (numero, progetto, importi): inserisci l\'ordine a mano.'); return; }
+    const files = [...(input.files || [])]; if(!files.length) return;
+    let conf = null, cli = null;
+    for(const file of files){
+      let r;
+      try{ r = await readOrderPdf(file); }catch(e){ alert(`Impossibile leggere il PDF "${file.name}": `+(e.message||e)); return; }
+      if(r.tipo==='offerta'){ if(cli){ alert('Hai scelto due ordini del cliente: caricane uno alla volta.'); return; } cli = { r, file, nome: file.name }; }
+      else { if(conf){ alert('Hai scelto due conferme d\'ordine: caricane una alla volta, con il suo ordine del cliente.'); return; } conf = { r, file }; }
+    }
+    const r = (conf || cli).r;
+    if(!r.numero && r.totaleMerce==null && !r.progetto){ alert('Nel PDF non ho trovato i dati di una conferma d\'ordine Schöck (numero, progetto, importi): inserisci l\'ordine a mano.'); return; }
     const target = p || projects.find(x=>String(x.codice||'')===r.progetto);
     if(!target){
       alert(r.progetto ? `Il PDF è del progetto ${r.progetto}, che non è nell'elenco. Crea prima il progetto con questo ID, poi rileggi il PDF.` : 'Nel PDF non c\'è il numero di progetto: apri il progetto e usa "Leggi da PDF" negli ordini.');
       return;
     }
     if(isLost(target)){ alert(`Il progetto ${target.codice} è segnato come perso: riaprilo prima di aggiungere ordini.`); return; }
-    openOrderForm(target, r, file, file.name);
+    if(conf){ openOrderForm(target, conf.r, conf.file, conf.file.name, cli); return; }
+    const o = ordinePerOfferta(target, cli.r.righe);
+    if(!o){ alert('Questo è l\'ordine firmato dal cliente (offerta). Per confrontarlo serve anche la conferma d\'ordine / DDT: sceglili insieme, oppure carica prima la conferma.'); return; }
+    openProject(target.id);
+    verificaConPdf(target.id, o.id, cli.file).catch(e=>alert('Errore nel salvataggio: '+(e.message || e.code || '')));
   });
   input.click();
 }
@@ -2719,9 +2814,224 @@ function pdfInfoHtml(info){
     ${(info.righe||[]).length ? `<div class="fc-note">Articoli: ${orderLinesSummary(info.righe)}</div>` : '<div class="fc-note">Articoli non trovati nel PDF: l\'ordine non entrerà nei metri venduti.</div>'}
     <div class="fc-note">${info.totaleMerce!=null ? 'Importo: totale merce, senza trasporto e IVA.' : '<span class="pdf-warn">Totale merce non trovato nel PDF: scrivi l\'importo della sola merce.</span>'}</div>
     ${info.allegato ? '<div class="fc-note">Il PDF è già allegato alla fase "Conferma d\'ordine".</div>' : storageAvailable() ? `<label class="pdf-attach"><input type="checkbox" id="ordAttachPdf" ${info.existing ? '' : 'checked'}> Allega il PDF ai documenti del progetto</label>` : ''}
+    ${info.cliente ? `<div class="merce-box"><strong>Confronto con l'ordine del cliente</strong> <span class="fc-note">${esc(info.cliente.nome)}</span>
+      ${info.cliente.errore ? `<div class="pdf-warn">Confronto non fatto: ${esc(info.cliente.errore)}</div>` : confrontoHtml(verificaOrdine({ id:'?', righe: info.righe, verifica: { righe: info.cliente.righe } }, []))}</div>` : ''}
     <div class="fc-note">Controlla i campi e premi "Salva ordine".</div>
   </div>`;
 }
+
+// ---------------------------------------------------------------------------
+// Verifica della merce (richiesta dell'utente 2026-12-22): si confronta l'ordine del cliente (l'offerta firmata, che
+// viene prima) con la conferma d'ordine / DDT registrata tra gli ordini. Cio' che manca di solito non stava sul
+// camion: resta "da caricare" finche' non parte con un altro ordine. Il confronto e' per codice articolo.
+// ordini[].verifica = { righe [{codice, descrizione, um, qta, prezzo}] chieste dal cliente, file, il,
+//   recuperi [{codice, qta, con: id dell'ordine che l'ha portata | '' = non serve piu', il, auto?}] }
+// Il mancante non si salva, si calcola (verificaOrdine): se cambiano le righe o si elimina l'ordine del recupero torna giusto.
+// ---------------------------------------------------------------------------
+let merceForm = null;   // { pid, oid, mode: 'scegli' | 'mano' | 'carica', msg }
+const r3 = v=>Math.round(v * 1000) / 1000;
+const qtaTxt = v=>Number(v).toLocaleString('it-IT', { maximumFractionDigits: 3 });
+function righePerCodice(righe){
+  const m = new Map();
+  (righe || []).forEach(r=>{ const e = m.get(r.codice); if(e) e.qta = r3(e.qta + (Number(r.qta) || 0)); else m.set(r.codice, { codice: r.codice, descrizione: r.descrizione || '', um: r.um || 'PZ', qta: Number(r.qta) || 0, prezzo: Number(r.prezzo) || 0 }); });
+  return m;
+}
+// Sigla di un articolo gia' visto in un ordine (nelle offerte firmate la sigla non si legge).
+function articoloNome(codice){
+  for(const p of projects) for(const o of p.ordini || []) for(const r of o.righe || []) if(r.codice===codice && r.descrizione) return r.descrizione;
+  return '';
+}
+function verificaOrdine(o, ordini){   // null se l'ordine non e' stato confrontato
+  if(!o || !o.verifica) return null;
+  const chiesti = righePerCodice(o.verifica.righe), arrivati = righePerCodice(o.righe), ids = new Set(ordini.map(x=>x.id));
+  // la merce rimasta da altri ordini e caricata con questo non conta per questo
+  ordini.forEach(x=>x.id!==o.id && ((x.verifica || {}).recuperi || []).forEach(r=>{ const a = r.con===o.id && arrivati.get(r.codice); if(a) a.qta = Math.max(0, r3(a.qta - r.qta)); }));
+  const manca = [], extra = [];
+  chiesti.forEach(c=>{
+    const a = arrivati.get(c.codice), n = r3(c.qta - (a ? a.qta : 0));
+    if(n <= 0) return;
+    const rec = (o.verifica.recuperi || []).filter(r=>r.codice===c.codice && (!r.con || ids.has(r.con)));
+    manca.push({ ...c, descrizione: (a && a.descrizione) || c.descrizione || articoloNome(c.codice), prezzo: c.prezzo || (a && a.prezzo) || 0, chiesti: c.qta, arrivati: a ? a.qta : 0, manca: n, resta: Math.max(0, r3(n - rec.reduce((s,r)=>s + r.qta, 0))), rec });
+  });
+  arrivati.forEach(a=>{ const c = chiesti.get(a.codice), n = r3(a.qta - (c ? c.qta : 0)); if(n > 0) extra.push({ ...a, extra: n }); });
+  const resta = manca.filter(x=>x.resta > 0);
+  return { manca, extra, resta, articoli: chiesti.size, valore: round2(resta.reduce((s,x)=>s + x.resta * x.prezzo, 0)) };
+}
+function merceRimasta(p){   // ordini del progetto con merce ancora da caricare
+  const l = p.ordini || [];
+  return projectOrders(p).map(o=>({ p, o, v: verificaOrdine(o, l) })).filter(x=>x.v && x.v.resta.length);
+}
+function merceRimastaTutti(){ return projects.filter(p=>!isLost(p)).flatMap(merceRimasta); }
+// L'ordine `oid` porta piu' di quanto chiesto? L'eccedenza copre la merce rimasta dagli ordini precedenti.
+function recuperiAuto(ordini, oid){
+  const senza = ordini.map(o=>o.verifica && (o.verifica.recuperi || []).some(r=>r.auto && r.con===oid) ? { ...o, verifica: { ...o.verifica, recuperi: o.verifica.recuperi.filter(r=>!(r.auto && r.con===oid)) } } : o);
+  const io = senza.find(o=>o.id===oid), v = verificaOrdine(io, senza);
+  if(!v) return ordini;
+  const extra = new Map(v.extra.map(x=>[x.codice, x.extra]));
+  return senza.map(o=>{
+    if(o.id===oid || !o.verifica || (o.data || '') > (io.data || '')) return o;
+    const nuovi = [];
+    verificaOrdine(o, senza).resta.forEach(x=>{ const q = Math.min(x.resta, extra.get(x.codice) || 0); if(q > 0){ nuovi.push({ codice: x.codice, qta: q, con: oid, il: todayISO(), auto: true }); extra.set(x.codice, r3(extra.get(x.codice) - q)); } });
+    return nuovi.length ? { ...o, verifica: { ...o.verifica, recuperi: [...(o.verifica.recuperi || []), ...nuovi] } } : o;
+  });
+}
+function verificaDa(r, file, prima){   // dati da salvare sull'ordine; i recuperi gia' segnati restano
+  return { righe: [...righePerCodice(r.righe).values()], file: file || '', il: todayISO(), recuperi: (prima && prima.recuperi) || [] };
+}
+async function salvaVerifica(pid, oid, verifica){
+  const p = projects.find(x=>x.id===pid); if(!p) return;
+  let ordini = (p.ordini || []).map(o=>{ if(o.id!==oid) return o; const { verifica: _, ...resto } = o; return verifica ? { ...resto, verifica } : resto; });
+  if(verifica) ordini = recuperiAuto(ordini, oid);
+  await db.collection('projects').doc(pid).update({ ordini, updatedAt: Date.now() });
+  p.ordini = ordini;   // subito a video, senza aspettare l'aggiornamento in tempo reale
+}
+// Ordine a cui si riferisce un'offerta firmata: quello con piu' codici in comune, prima i non ancora confrontati, poi l'ultimo.
+function ordinePerOfferta(p, righe){
+  const cod = new Set(righe.map(r=>r.codice)), n = o=>(o.righe || []).filter(r=>cod.has(r.codice)).length;
+  return (p.ordini || []).filter(n).sort((a,b)=>(!!a.verifica - !!b.verifica) || n(b) - n(a) || (b.data || '').localeCompare(a.data || ''))[0] || null;
+}
+function verificaErrore(r, p){   // '' se l'offerta letta si puo' usare
+  if(!r.righe.length) return 'non ho trovato gli articoli (forse è una scansione): scrivi le quantità a mano.';
+  if(r.progetto && p.codice && r.progetto!==String(p.codice)) return `è del progetto ${r.progetto}, non di questo.`;
+  if(r.totaleMerce!=null && Math.abs(r.righe.reduce((s,x)=>s + x.totale, 0) - r.totaleMerce) > 1) return 'la somma degli articoli letti non torna con il totale: scrivi le quantità a mano.';
+  return '';
+}
+function ordineNome(o){ return `ordine ${o.numero ? 'n° '+esc(o.numero) : 'del '+fmtDate(o.data)}`; }
+function merceRigaHtml(x){ return `${fmtQty(x.resta)} ${esc(x.um.toLowerCase())} ${esc(x.descrizione || 'articolo '+x.codice)}`; }
+function confrontoHtml(v){
+  if(!v) return '';
+  const extra = v.extra.length ? `<div class="fc-note">In più rispetto all'ordine del cliente: ${v.extra.map(x=>`${fmtQty(x.extra)} ${esc(x.um.toLowerCase())} ${esc(x.descrizione || x.codice)}`).join(' · ')}</div>` : '';
+  if(!v.manca.length) return `<div class="merce-ok">Merce completa: tutti i ${v.articoli} articoli dell'ordine del cliente ci sono.</div>${extra}`;
+  return `<div class="merce-tab"><div class="merce-r merce-h"><span>Articolo</span><span>Chiesti</span><span>Confermati</span><span>Mancano</span></div>
+    ${v.manca.map(x=>`<div class="merce-r"><span>${esc(x.descrizione || 'Articolo')}<small>${esc(x.codice)}</small></span><span>${fmtQty(x.chiesti)}</span><span>${fmtQty(x.arrivati)}</span><strong>${fmtQty(x.manca)}</strong></div>`).join('')}</div>${extra}`;
+}
+// Modulo "Caricata con un altro ordine": quantita' (precompilate) e ordine che la porta.
+function merceCaricaHtml(p, o, v){
+  const altri = projectOrders(p).filter(x=>x.id!==o.id && (x.data || '') >= (o.data || '')).reverse();
+  return `<div class="del-form" data-merce-form>
+    ${v.resta.map(x=>`<label class="merce-q"><input inputmode="decimal" data-merce-q="${esc(x.codice)}" value="${qtaTxt(x.resta)}"> ${esc(x.um.toLowerCase())} · ${esc(x.descrizione || x.codice)}</label>`).join('')}
+    <label>Con quale ordine è partita</label>
+    <select data-merce-con>${altri.length ? '' : '<option value="?">Scegli…</option>'}${altri.map(x=>`<option value="${x.id}">${ordineNome(x)} del ${fmtDate(x.data)}</option>`).join('')}<option value="">Nessuno: non serve più</option></select>
+    ${altri.length ? '' : '<div class="fc-note">Non ci sono ancora ordini successivi: registra prima quello che porta la merce.</div>'}
+    <div class="pdf-warn" data-merce-err></div>
+    <div class="todo-actions"><button class="btn small" data-merce="salva-carica">Salva</button><button class="btn secondary small" data-merce="chiudi">Annulla</button></div></div>`;
+}
+function merceAzioni(p, o, v, form){
+  return form==='carica' ? merceCaricaHtml(p, o, v) : `<div class="todo-actions merce-act"><button class="btn small" data-merce="carica">Segna caricata</button></div>`;
+}
+// Sotto ogni ordine nella scheda del progetto.
+function merceOrdineHtml(p, o){
+  const v = verificaOrdine(o, p.ordini || []), form = merceForm && merceForm.pid===p.id && merceForm.oid===o.id ? merceForm : null;
+  const box = html=>`<div class="merce-box" data-merce-key="${p.id}|${o.id}">${html}</div>`;
+  if(form && form.mode==='scegli' && !(o.righe || []).length) return box('<div class="del-form">Di questo ordine non ci sono gli articoli: rileggi la conferma / DDT con "Leggi da PDF" qui sopra, poi si può confrontare. <button class="btn secondary small" data-merce="chiudi">Chiudi</button></div>');
+  if(form && form.mode==='scegli') return box(`<div class="del-form"><strong>Ordine del cliente da confrontare</strong>
+      <div class="fc-note">L'offerta firmata dal cliente, in PDF. Le correzioni scritte a penna non si leggono: in quel caso scrivi le quantità a mano.</div>
+      ${form.msg ? `<div class="pdf-warn" role="alert">${esc(form.msg)}</div>` : ''}
+      <div class="todo-actions"><button class="btn small" data-merce="pdf">Scegli il PDF</button><button class="btn secondary small" data-merce="mano">Scrivi a mano</button><button class="btn secondary small" data-merce="chiudi">Annulla</button></div></div>`);
+  if(form && form.mode==='mano'){
+    const chiesti = righePerCodice(o.verifica ? o.verifica.righe : o.righe), nomi = righePerCodice(o.righe);
+    if(o.verifica) nomi.forEach((r, k)=>{ if(!chiesti.has(k)) chiesti.set(k, { ...r, qta: 0 }); });
+    return box(`<div class="del-form" data-merce-form><strong>Quantità chieste dal cliente</strong>
+      ${[...chiesti.values()].map(r=>`<label class="merce-q"><input inputmode="decimal" data-merce-q="${esc(r.codice)}" value="${qtaTxt(r.qta)}"> ${esc(r.um.toLowerCase())} · ${esc((nomi.get(r.codice) || {}).descrizione || r.descrizione || articoloNome(r.codice) || r.codice)}</label>`).join('')}
+      <label>Articolo che nella conferma non c'è proprio (facoltativo)</label>
+      <div class="del-form-row"><input data-merce-nq inputmode="decimal" placeholder="pezzi" style="max-width:80px;"><input data-merce-nn placeholder="codice o sigla" style="max-width:none;flex:1;"></div>
+      <div class="pdf-warn" data-merce-err></div>
+      <div class="todo-actions"><button class="btn small" data-merce="salva-mano">Confronta</button><button class="btn secondary small" data-merce="chiudi">Annulla</button></div></div>`);
+  }
+  if(!v) return '';
+  const rec = v.manca.flatMap(x=>x.rec.map(r=>({ x, r }))).map(({ x, r })=>{ const con = r.con && (p.ordini || []).find(k=>k.id===r.con);
+    return `<div class="fc-note">${fmtQty(r.qta)} ${esc(x.um.toLowerCase())} ${esc(x.descrizione || x.codice)}: ${con ? `caricati con l'${ordineNome(con)}` : 'non servono più'} (${fmtDate(r.il)}) <button type="button" class="net-focus-btn" data-merce="annulla-rec" data-rec="${(o.verifica.recuperi || []).indexOf(r)}">annulla</button></div>`; }).join('');
+  return box(`${v.resta.length ? `<div class="merce-warn"><strong>Merce rimasta da caricare</strong>${v.valore ? ` · ${fmtEuro(v.valore)}` : ''}</div>` : v.manca.length ? '<div class="merce-ok">Merce completa: quella rimasta è stata sistemata.</div>' : ''}
+    ${confrontoHtml(v)}${rec}
+    ${v.resta.length ? merceAzioni(p, o, v, form && form.mode) : ''}
+    <div class="fc-note">Confrontato il ${fmtDate(o.verifica.il)} con ${o.verifica.file ? esc(o.verifica.file) : 'le quantità scritte a mano'} · <button type="button" class="net-focus-btn" data-merce="mano">correggi</button> · <button type="button" class="net-focus-btn" data-merce="togli">togli il confronto</button></div>`);
+}
+// Promemoria mentre si registra un ordine nuovo dello stesso progetto.
+function merceAvvisoHtml(p, info){
+  const l = merceRimasta(p); if(!l.length) return '';
+  return `<div class="merce-box merce-nuovo"><div class="merce-warn"><strong>Ricorda la merce rimasta fuori</strong></div>
+    ${l.map(({ o, v })=>`<div>${v.resta.map(merceRigaHtml).join('<br>')} <span class="fc-note">(${ordineNome(o)})</span></div>`).join('')}
+    ${info && info.cliente ? '<div class="fc-note">Se in questo ordine ci sono pezzi in più, li abbino da solo alla merce rimasta.</div>'
+      : '<label class="pdf-attach"><input type="checkbox" id="ordRecupera"> È tutta in questo ordine: segnala come caricata</label>'}</div>`;
+}
+// Pagina Consegne: riquadro in cima.
+function merceCardHtml(){
+  const l = merceRimastaTutti(); if(!l.length) return '';
+  return `<div class="card merce-card"><h3>Merce rimasta da caricare <span class="fc-note">(${l.length} · ${fmtEuro(l.reduce((s,x)=>s + x.v.valore, 0))})</span></h3>
+    <div class="fc-note" style="margin-bottom:6px;">Chiesta dal cliente ma non presente nella conferma d'ordine / DDT: va messa sul primo viaggio utile.</div>
+    ${l.map(({ p, o, v })=>`<div class="todo-row merce-box" data-merce-key="${p.id}|${o.id}"><div class="todo-main"><span class="proj-code">${esc(p.codice || '')}</span> <span class="name-link" data-open-project="${p.id}" style="font-weight:600;">${esc(p.nome || 'Progetto')}</span>
+      <div>${v.resta.map(merceRigaHtml).join('<br>')}</div><div class="todo-sub">rimasta dall'${ordineNome(o)} del ${fmtDate(o.data)}</div>
+      ${merceForm && merceForm.pid===p.id && merceForm.oid===o.id && merceForm.mode==='carica' ? merceCaricaHtml(p, o, v) : ''}</div>
+      ${merceForm && merceForm.oid===o.id && merceForm.mode==='carica' ? '' : '<div class="todo-actions"><button class="btn small" data-merce="carica">Segna caricata</button></div>'}</div>`).join('')}</div>`;
+}
+// Su una consegna ancora da fare: la merce rimasta da altri ordini dello stesso cantiere.
+function merceViaggioHtml(p, o){
+  const l = merceRimasta(p).filter(x=>x.o.id!==o.id);
+  return l.length ? `<div class="merce-warn">Da caricare anche: ${l.flatMap(x=>x.v.resta.map(merceRigaHtml)).join(' · ')}</div>` : '';
+}
+function merceTodoRows(){
+  return merceRimastaTutti().map(({ p, o, v })=>`<div class="todo-row"><div class="todo-main">${todoProjLine(p)}
+      <div class="todo-sub">${v.resta.map(merceRigaHtml).join(' · ')} · dall'${ordineNome(o)}</div></div>
+    <div class="todo-actions"><button class="btn secondary small" data-merce-vai>Apri Consegne</button></div></div>`).join('');
+}
+function parseQta(t){ const s = String(t).trim(); return s==='' ? 0 : /^\d+(?:\.\d{3})*(?:,\d+)?$|^\d+$/.test(s) ? Number(s.replace(/\./g, '').replace(',', '.')) : NaN; }
+async function verificaConPdf(pid, oid, file){
+  const p = projects.find(x=>x.id===pid), o = p && (p.ordini || []).find(x=>x.id===oid); if(!o) return;
+  let r = null, msg = '';
+  try{ r = await readOrderPdf(file); }catch(e){ msg = 'Impossibile leggere il PDF: '+(e.message || e); }
+  if(r && r.tipo==='conferma') msg = 'Questo è una conferma d\'ordine, non l\'ordine firmato dal cliente.';
+  else if(r){ const e = verificaErrore(r, p); if(e) msg = 'Nel PDF '+e; }
+  if(msg){ merceForm = { pid, oid, mode: 'scegli', msg }; renderMain(); return; }
+  await salvaVerifica(pid, oid, verificaDa(r, file.name, o.verifica));
+  merceForm = null; renderMain();
+  if(storageAvailable() && !(p.allegati || []).some(a=>a.nome===file.name && a.size===file.size)) await addProjectFiles(p, [file], 'ordine').finally(()=>{ attachBusy = ''; renderAttachStatus(); });
+}
+document.addEventListener('click', async e=>{
+  const t = e.target.closest && e.target.closest('[data-merce],[data-merce-vai]');
+  if(!t || !db) return;
+  if(t.matches('[data-merce-vai]')){ view = 'deliveries'; delEdit = null; merceForm = null; setActiveTab('navDeliveries'); renderMain(); window.scrollTo(0, 0); return; }
+  const [pid, oid] = t.closest('[data-merce-key]').dataset.merceKey.split('|'), act = t.dataset.merce;
+  const p = projects.find(x=>x.id===pid), o = p && (p.ordini || []).find(x=>x.id===oid); if(!o) return;
+  const form = t.closest('[data-merce-form]'), errore = m=>{ const el = form && form.querySelector('[data-merce-err]'); if(el) el.textContent = m; };
+  const quantita = ()=>[...form.querySelectorAll('[data-merce-q]')].map(i=>({ codice: i.dataset.merceQ, qta: parseQta(i.value) }));
+  try{
+    if(act==='scegli' || act==='carica') { merceForm = { pid, oid, mode: act }; renderMain(); }
+    else if(act==='mano'){ merceForm = { pid, oid, mode: 'mano' }; renderMain(); }
+    else if(act==='chiudi'){ merceForm = null; renderMain(); }
+    else if(act==='pdf'){
+      const input = document.createElement('input'); input.type = 'file'; input.accept = 'application/pdf,.pdf';
+      input.addEventListener('change', ()=>{ const f = input.files && input.files[0]; if(f) verificaConPdf(pid, oid, f).catch(err=>alert('Errore nel salvataggio: '+(err.message || err.code || ''))); });
+      input.click();
+    }
+    else if(act==='salva-mano'){
+      const q = quantita(), nq = parseQta(form.querySelector('[data-merce-nq]').value), nn = form.querySelector('[data-merce-nn]').value.trim();
+      if([...q.map(x=>x.qta), nq].some(Number.isNaN)) return errore('Le quantità devono essere numeri.');
+      if(!!nq !== !!nn) return errore('Per l\'articolo in più servono sia i pezzi sia il codice.');
+      const note = righePerCodice([...(o.verifica ? o.verifica.righe : []), ...(o.righe || [])]);
+      const righe = q.filter(x=>x.qta > 0).map(x=>({ ...note.get(x.codice), qta: x.qta }));
+      if(nq) righe.push({ codice: nn, descrizione: /^\d+$/.test(nn) ? articoloNome(nn) : nn, um: 'PZ', qta: nq, prezzo: 0 });
+      if(!righe.length) return errore('Scrivi almeno una quantità.');
+      merceForm = null; await salvaVerifica(pid, oid, verificaDa({ righe }, '', o.verifica)); renderMain();
+    }
+    else if(act==='salva-carica'){
+      const con = form.querySelector('[data-merce-con]').value, v = verificaOrdine(o, p.ordini), q = quantita();
+      if(con==='?') return errore('Scegli l\'ordine, oppure "Nessuno: non serve più".');
+      if(q.some(x=>Number.isNaN(x.qta))) return errore('Le quantità devono essere numeri.');
+      const troppa = q.find(x=>x.qta > (v.resta.find(y=>y.codice===x.codice) || { resta: 0 }).resta);
+      if(troppa) return errore('Hai scritto più pezzi di quelli rimasti.');
+      const nuovi = q.filter(x=>x.qta > 0).map(x=>({ ...x, con, il: todayISO() }));
+      if(!nuovi.length) return errore('Scrivi almeno una quantità.');
+      merceForm = null;
+      const ordini = p.ordini.map(x=>x.id===oid ? { ...x, verifica: { ...x.verifica, recuperi: [...(x.verifica.recuperi || []), ...nuovi] } } : x);
+      await db.collection('projects').doc(pid).update({ ordini, updatedAt: Date.now() }); p.ordini = ordini; renderMain();
+    }
+    else if(act==='annulla-rec'){
+      const i = +t.dataset.rec, ordini = p.ordini.map(x=>x.id===oid ? { ...x, verifica: { ...x.verifica, recuperi: x.verifica.recuperi.filter((_, k)=>k!==i) } } : x);
+      await db.collection('projects').doc(pid).update({ ordini, updatedAt: Date.now() }); p.ordini = ordini; renderMain();
+    }
+    else if(act==='togli'){ merceForm = null; await salvaVerifica(pid, oid, null); renderMain(); }
+  }catch(err){ alert('Errore nel salvataggio: '+(err.message || err.code || '')); }
+});
 
 // ---------------------------------------------------------------------------
 // Invito Outlook: apre in Outlook (web, account Microsoft 365) un nuovo evento gia'
@@ -3114,6 +3424,7 @@ function deliveryRowHtml(r, kind){
       <div class="todo-sub">Ordine${o.numero ? ` n° ${esc(o.numero)}` : ''} del ${fmtDate(o.data)} · ${fmtEuro(o.importo)}${kind==='done' && o.consegna && o.consegna!==o.consegnatoIl ? ` · prevista per il ${fmtDate(o.consegna)}` : ''}</div>
       ${o.rinvii ? `<div class="todo-sub">Rinviata ${o.rinvii===1 ? 'una volta' : o.rinvii+' volte'}${o.consegnaIniziale ? ` (prevista all'inizio per il ${fmtDate(o.consegnaIniziale)})` : ''}</div>` : ''}
       ${o.note ? `<div class="todo-sub">${esc(o.note)}</div>` : ''}
+      ${kind==='done' ? '' : merceViaggioHtml(p, o)}
       ${ed==='post' ? `<div class="del-form"><label>Nuova data di consegna</label>
           <div class="del-form-row"><input type="date" id="delNewDate" value="${esc(o.consegna || todayISO())}">
             <button class="btn secondary small" data-del-plus="1">+1 giorno</button><button class="btn secondary small" data-del-plus="7">+1 settimana</button></div>
@@ -3143,6 +3454,7 @@ function deliveriesListView(tabs){
   return `<h2 style="margin-bottom:4px;">Consegne</h2>${tabs}
     <div class="fc-note" style="margin-bottom:12px;">Tutti gli ordini dei progetti con la data di consegna prevista. "Posticipa" sposta la data (resta traccia dei rinvii), "Consegnato" registra l'arrivo della merce. Gli ordini si aggiungono dalla scheda del progetto.</div>
     ${!rows.length ? '<div class="empty">Nessun ordine registrato: aggiungili dalla scheda del progetto (anche da PDF della conferma d\'ordine).</div>' : ''}
+    ${merceCardHtml()}
     ${sect('In ritardo', late, 'late')}
     ${sect('Oggi', today, 'today')}
     ${sect('Prossimi 7 giorni', week, 'week')}
@@ -3916,7 +4228,7 @@ function phaseFilesHtml(p, key){
   return `<div class="ph-files">
     ${files.map(a=>`<div class="ph-file"><span class="name-link" data-attach-open="${a.id}">${esc(a.nome)}</span> <span class="fc-note">${fmtDate(a.caricatoIl)}</span></div>`).join('')}
     <button type="button" class="btn secondary small" data-phase-attach="${p.id}|${key}">${conf ? 'Allega la conferma d\'ordine' : 'Allega file'}</button>
-    <span class="fc-note ph-drop-hint">${conf ? 'oppure trascina qui il PDF: se è una conferma Schöck leggo data e importo e preparo l\'ordine' : 'oppure trascinalo qui'}</span>
+    <span class="fc-note ph-drop-hint">${conf ? 'oppure trascina qui il PDF: se è una conferma Schöck leggo data e importo e preparo l\'ordine. Insieme all\'ordine firmato dal cliente controllo anche la merce' : 'oppure trascinalo qui'}</span>
   </div>`;
 }
 // Fase "Conferma d'ordine" (richiesta dell'utente 2026-12-17): il PDF si allega e, se e' una conferma Schöck, la fase prende
@@ -3926,7 +4238,7 @@ async function attachToPhase(pid, key, files, anyway){
   const p = projects.find(x=>x.id===pid);
   if(!p || !files.length) return;
   const close = ' <button class="btn secondary small" id="noticeClose">Chiudi</button>';
-  let ordine = null;   // { r, nome } della prima conferma letta
+  let ordine = null, cliente = null;   // { r, nome } della prima conferma letta e dell'offerta firmata
   if(key==='confermaOrdine'){
     if(isLost(p)){ showNotice('Il progetto è segnato come perso: riaprilo prima di aggiungere la conferma d\'ordine.'+close); return; }
     const gia = (p.allegati||[]).filter(a=>a.tag===key || a.tag==='ordine');
@@ -3934,12 +4246,13 @@ async function attachToPhase(pid, key, files, anyway){
     if(!files.length){ showNotice('Questo file è già allegato alla conferma d\'ordine.'+close); return; }
     for(const f of files.filter(f=>/\.pdf$/i.test(f.name))){
       const r = await readOrderPdf(f).catch(()=>null);
-      if(!r || !(r.numero || r.totaleMerce)) continue;
+      if(!r || !(r.numero || r.totaleMerce || r.tipo==='offerta')) continue;
       if(!anyway && r.progetto && p.codice && r.progetto!==String(p.codice)){
         showNotice(`"${esc(f.name)}" è del progetto ${esc(r.progetto)}, non di <strong>${esc(projectTitle(p))}</strong>: non l'ho allegato. <button class="btn small" id="phaseAnyway">Allega lo stesso</button>`+close);
         document.getElementById('phaseAnyway')?.addEventListener('click', ()=>attachToPhase(pid, key, files, true));
         return;
       }
+      if(r.tipo==='offerta'){ if(r.righe.length) cliente = { r, file: null, nome: f.name }; continue; }   // ordine firmato dal cliente: si confronta
       if(!ordine || (p.ordini||[]).some(o=>String(o.numero||'')===ordine.r.numero)) ordine = { r, nome: f.name };
     }
   }
@@ -3952,7 +4265,7 @@ async function attachToPhase(pid, key, files, anyway){
     const dOrd = ordine && ordine.r.data && ordine.r.data <= todayISO() ? ordine.r.data : '';
     if(marked) await setProjectPhase(fresh, key, dOrd || todayISO());
     showNotice(`${files.length===1 ? 'File allegato' : files.length+' file allegati'} a <strong>${esc(projectTitle(fresh))}</strong> · ${esc(phaseLabel(key))}${marked ? (dOrd ? `, fase segnata con la data dell'ordine (${fmtDate(dOrd)})` : ', fase segnata con la data di oggi') : ''}. <button class="btn secondary small" id="noticeClose">Chiudi</button>`);
-  }catch(e){ ordine = null; attachBusy = ''; renderAttachStatus(); showNotice(`Caricamento non riuscito: ${esc(e.message||e.code||'')} <button class="btn secondary small" id="noticeClose">Chiudi</button>`); }
+  }catch(e){ ordine = null; cliente = null; attachBusy = ''; renderAttachStatus(); showNotice(`Caricamento non riuscito: ${esc(e.message||e.code||'')} <button class="btn secondary small" id="noticeClose">Chiudi</button>`); }
   // si ridisegna quando l'aggiornamento in tempo reale ha portato file e fase (altrimenti la
   // timeline poteva restare quella di prima)
   const n0 = (p.allegati||[]).length + files.length;
@@ -3963,7 +4276,11 @@ async function attachToPhase(pid, key, files, anyway){
   }
   // ordine non ancora registrato: modulo compilato, se si e' ancora nella scheda e non c'e' gia' un modulo aperto
   const q = projects.find(x=>x.id===pid);
-  if(ordine && q && view==='projectDetail' && selectedProjectId===pid && !orderEdit && !(ordine.r.numero && (q.ordini||[]).some(o=>String(o.numero||'')===ordine.r.numero))){ openOrderForm(q, ordine.r, null, ordine.nome); return; }
+  if(ordine && q && view==='projectDetail' && selectedProjectId===pid && !orderEdit && !(ordine.r.numero && (q.ordini||[]).some(o=>String(o.numero||'')===ordine.r.numero))){ openOrderForm(q, ordine.r, null, ordine.nome, cliente); return; }
+  if(cliente && q && !verificaErrore(cliente.r, q)){
+    const o = (ordine && (q.ordini||[]).find(x=>ordine.r.numero && String(x.numero||'')===ordine.r.numero)) || ordinePerOfferta(q, cliente.r.righe);
+    if(o && !o.verifica) await salvaVerifica(pid, o.id, verificaDa(cliente.r, cliente.nome, null)).catch(e=>alert('Errore nel salvataggio: '+(e.message||e.code||'')));
+  }
   if(canAutoRender()) renderMain();
 }
 document.addEventListener('click', e=>{
@@ -5151,19 +5468,22 @@ function scheduleFollowUpCheck(){
 function parseOrderLines(lines){
   const num = s=>Number(String(s).replace(/\./g,'').replace(',', '.'));
   const start = lines.findIndex(l=>/^Pos\.\s*Codice articolo/i.test(l));
-  if(start < 0) return [];
+  if(start < 0 && !lines.some(l=>l.includes('\uFFFD'))) return [];   // nei PDF ristampati l'intestazione (in grassetto) non si legge
   const skip = /^(SCHOECK|Pagina \d|Ordine nr\.\/Data|Pos\.\s*Codice|Descrizione netto|Enrico Fermi|\d{5} Bo|Amministratore|Eco Contributo|www\.)/i;
-  const out = []; let cur = null;
+  const out = []; let cur = null, ultima = null;
   for(const l of lines.slice(start + 1)){
     if(/^Totale merce/i.test(l)) break;
     let m = /^(\d{1,4})\s+(\d{5,})$/.exec(l);
-    if(m){ cur = { codice: m[2], desc: [] }; continue; }
+    if(m){ cur = { codice: m[2], desc: [] }; ultima = null; continue; }
+    // offerte: "Prezzo", "Sconto extra" e poi "Prezzo netto": vale l'ultimo
+    m = ultima && /^Prezzo netto\s+(\d+(?:[.,]\d+)?)\s+([A-Za-z]{1,3})\s+([\d.]+,\d{2})\s+([\d.]+,\d{2})$/.exec(l);
+    if(m){ Object.assign(ultima, { qta: num(m[1]), prezzo: num(m[3]), totale: num(m[4]) }); ultima = null; continue; }
     if(!cur || skip.test(l)) continue;
     m = /(\d+(?:[.,]\d+)?)\s+([A-Za-z]{1,3})\s+([\d.]+,\d{2})\s+(-?[\d.]+,\d{2})$/.exec(l);
     if(m){
-      out.push({ codice: cur.codice, descrizione: cur.desc.join(' ').replace(/\s+-/g, '-').replace(/-\s+/g, '-').replace(/\s+/g, ' ').trim(),
-        qta: num(m[1]), um: m[2].toUpperCase(), prezzo: num(m[3]), totale: num(m[4]) });
-      cur = null; continue;
+      ultima = { codice: cur.codice, descrizione: cur.desc.some(d=>d.includes('\uFFFD')) ? '' : cur.desc.join(' ').replace(/\s+-/g, '-').replace(/-\s+/g, '-').replace(/\s+/g, ' ').trim(),
+        qta: num(m[1]), um: m[2].toUpperCase(), prezzo: num(m[3]), totale: num(m[4]) };
+      out.push(ultima); cur = null; continue;
     }
     if(cur.desc.length < 6) cur.desc.push(l);
   }
@@ -11681,7 +12001,7 @@ function canAutoRender(){
   // un aggiornamento arrivato in quel momento (altro dispositivo, follow-up chiuso da solo...) cancellerebbe il testo
   const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches('#main textarea, #main select, #main input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=file])');
   return view!=='new' && view!=='projectForm' && view!=='settings' && view!=='map' && view!=='sop' && !spegniFormId && !(geoEdit && document.getElementById('geoEditMap')) && !(view==='call' && callStep==='entry') && !typing
-    && !(view==='projectDetail' && (orderEdit || loseFormProjectId)) && !(view==='deliveries' && delEdit) && !(view==='contenitori' && ctnEdit) && !(Date.now() <= plannerHold && plannerHoldBox && plannerHoldBox.isConnected)
+    && !(view==='projectDetail' && (orderEdit || loseFormProjectId)) && !(view==='deliveries' && delEdit) && !((view==='projectDetail' || view==='deliveries') && merceForm) && !(view==='contenitori' && ctnEdit) && !(Date.now() <= plannerHold && plannerHoldBox && plannerHoldBox.isConnected)
     && !document.querySelector('#actFormCard[data-toccato]');
 }
 function onProjectsSnapshot(snap){
@@ -11732,7 +12052,7 @@ function guessRole(c){
   const pr = normName(c.professione);
   return pr==='architetto' ? 'Progettazione architettonica' : pr==='ingegnere' ? 'Progettazione strutturale' : pr==='termotecnico' ? 'Termotecnico' : '';
 }
-function openProject(id){ selectedProjectId = id; confirmDeleteProjectId = null; loseFormProjectId = null; orderEdit = null; confirmDeleteOrderId = null; tableDetailCallId = null; view = 'projectDetail'; setActiveTab('navProjects'); renderMain(); }
+function openProject(id){ selectedProjectId = id; confirmDeleteProjectId = null; loseFormProjectId = null; orderEdit = null; merceForm = null; confirmDeleteOrderId = null; tableDetailCallId = null; view = 'projectDetail'; setActiveTab('navProjects'); renderMain(); }
 
 // ---- elenco progetti ----
 function projectsListHtml(){
@@ -12161,16 +12481,17 @@ function ordersCardHtml(p){
         <span class="order-amount">${fmtEuro(o.importo)}</span>
         <span class="order-meta">ordine del ${fmtDate(o.data)}${o.numero ? ` · n° ${esc(o.numero)}` : ''}</span>
       </div>
-      ${(o.righe||[]).length ? `<div class="order-sub">${orderLinesSummary(o.righe)}</div>` : ''}
-      <div class="order-sub">${o.consegnatoIl ? `<strong>Consegnato il ${fmtDate(o.consegnatoIl)}</strong>` : o.consegna ? `Consegna ${o.consegna < today ? '<strong style="color:var(--danger);">in ritardo</strong>, prevista' : 'prevista'}: ${fmtDate(o.consegna)}` : 'Consegna da definire'}${o.rinvii ? ` · rinviata ${o.rinvii===1 ? 'una volta' : o.rinvii+' volte'}` : ''}${o.note ? ` · ${esc(o.note)}` : ''}</div>
+      <div class="order-sub">${(o.righe||[]).length ? `<div>${orderLinesSummary(o.righe)}</div>` : ''}${o.consegnatoIl ? `<strong>Consegnato il ${fmtDate(o.consegnatoIl)}</strong>` : o.consegna ? `Consegna ${o.consegna < today ? '<strong style="color:var(--danger);">in ritardo</strong>, prevista' : 'prevista'}: ${fmtDate(o.consegna)}` : 'Consegna da definire'}${o.rinvii ? ` · rinviata ${o.rinvii===1 ? 'una volta' : o.rinvii+' volte'}` : ''}${o.note ? ` · ${esc(o.note)}` : ''}</div>
       <div class="order-actions">${confirmDeleteOrderId===o.id ? `
         <span style="color:var(--danger);font-size:12.5px;font-weight:600;">Eliminare questo ordine?</span>
         <button class="btn small" data-order-del-yes="${o.id}" style="background:var(--danger);border-color:var(--danger);color:#fff;">Sì</button>
         <button class="btn secondary small" data-order-del-no>No</button>` : `
+        ${o.verifica || (merceForm && merceForm.oid===o.id) ? '' : `<span data-merce-key="${p.id}|${o.id}"><button class="btn secondary small" data-merce="scegli">Verifica merce</button></span>`}
         <button class="btn secondary small" data-order-edit="${o.id}">Modifica</button>
         <button class="btn secondary small" data-order-del="${o.id}">Elimina</button>`}</div>
+      ${merceOrdineHtml(p, o)}
     </div>`).join('')}
-    ${editing==='new' ? orderFormHtml(orderEdit.prefill||{}, orderEdit.info) : ''}
+    ${editing==='new' ? merceAvvisoHtml(p, orderEdit.info) + orderFormHtml(orderEdit.prefill||{}, orderEdit.info) : ''}
     ${!list.length && editing!=='new' ? '<div class="empty" style="padding:4px 0;">Nessun ordine. Aggiungi gli ordini man mano che partono le consegne: il primo segna la conferma d\'ordine.</div>' : ''}
   </div>`;
 }
@@ -12212,11 +12533,18 @@ function bindOrders(p, fail){
       data, numero: document.getElementById('ordNumero').value.trim(), importo, consegna, note: document.getElementById('ordNote').value.trim() };
     if(orderEdit.info && (orderEdit.info.righe||[]).length) rec.righe = orderEdit.info.righe;   // articoli letti dal PDF
     const prev = (p.ordini||[]).find(o=>o.id===rec.id);
-    const ordini = (p.ordini||[]).filter(o=>o.id!==rec.id).concat(prev ? { ...prev, ...rec } : rec);
-    const pdfFile = orderEdit.file && document.getElementById('ordAttachPdf')?.checked ? orderEdit.file : null;
+    const cli = orderEdit.info && orderEdit.info.cliente;
+    if(cli && !cli.errore) rec.verifica = verificaDa(cli, cli.nome, prev && prev.verifica);
+    let ordini = (p.ordini||[]).filter(o=>o.id!==rec.id).concat(prev ? { ...prev, ...rec } : rec);
+    if(document.getElementById('ordRecupera')?.checked){   // la merce rimasta parte tutta con questo ordine
+      const rimasta = new Map(merceRimasta(p).map(x=>[x.o.id, x.v.resta.map(y=>({ codice: y.codice, qta: y.resta, con: rec.id, il: todayISO() }))]));
+      ordini = ordini.map(o=>rimasta.has(o.id) ? { ...o, verifica: { ...o.verifica, recuperi: [...(o.verifica.recuperi || []), ...rimasta.get(o.id)] } } : o);
+    }
+    ordini = recuperiAuto(ordini, rec.id);
+    const pdfFile = [document.getElementById('ordAttachPdf')?.checked && orderEdit.file, orderEdit.fileCli].filter(f=>f && !(p.allegati || []).some(a=>a.nome===f.name && a.size===f.size));
     try{
       orderEdit = null; await saveProjectOrders(p, ordini); renderMain();
-      if(pdfFile) addProjectFiles(p, [pdfFile], 'ordine').then(()=>{ attachBusy = ''; renderAttachStatus(); }).catch(e=>{ attachBusy = ''; renderAttachStatus(); fail(e); });
+      if(pdfFile.length && storageAvailable()) addProjectFiles(p, pdfFile, 'ordine').then(()=>{ attachBusy = ''; renderAttachStatus(); }).catch(e=>{ attachBusy = ''; renderAttachStatus(); fail(e); });
     }catch(err){ fail(err); }
   });
 }
@@ -14459,7 +14787,7 @@ document.getElementById('navAppt').addEventListener('click', ()=>{
 document.getElementById('navSettings').addEventListener('click', goSettings);
 document.getElementById('navCtn').addEventListener('click', ()=>{ setDrawer(false); view='contenitori'; ctnPagina=''; tableDetailCallId=null; setActiveTab('navCtn'); renderMain(); });
 document.getElementById('navMap').addEventListener('click', ()=>{ view='map'; tableDetailCallId=null; mapReturn=null; setActiveTab('navMap'); renderMain(); });
-document.getElementById('navDeliveries').addEventListener('click', ()=>{ view='deliveries'; tableDetailCallId=null; delEdit=null; setActiveTab('navDeliveries'); renderMain(); });
+document.getElementById('navDeliveries').addEventListener('click', ()=>{ view='deliveries'; tableDetailCallId=null; delEdit=null; merceForm=null; setActiveTab('navDeliveries'); renderMain(); });
 document.getElementById('navFatt').addEventListener('click', ()=>{ view='fatt'; tableDetailCallId=null; setActiveTab('navFatt'); renderMain(); });
 document.getElementById('main').addEventListener('click', onInviteClick, true);
 document.getElementById('main').addEventListener('click', onPortalFillClick);
