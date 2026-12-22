@@ -212,7 +212,12 @@ Campi principali:
   (<=720px) la riga e' compatta: etichette accanto ai valori, offerta/ponderato, probabilita'/
   chiusura, ripartizione (classi `fc-c-*`, `.fc-long` nascosto).
   Nel codice il blocco "Forecast" sta subito prima del blocco "Progetti".
-  Fatturato per anno: `ripartizione {'YYYY': %}` sul progetto (3 campi: anno in corso e i due
+  **Piano di fornitura** (2026-12-22): `projects.fornitura {dal:'YYYY-MM', mesi}` = prima fornitura e durata, con
+  `planInputsHtml` in Forecast, scheda progetto e Fatturazione ("Quando arrivano le forniture", `planCardHtml`).
+  `monthShares(p)` = quote per mese del ponderato (aperte) o del da spedire (confermate); con il piano (`supplyPlan`) le
+  confermate si livellano tenendo conto degli ordini registrati (`livella`), mai prima della conferma/chiusura prevista, i
+  mesi passati si tolgono (aperte: slitta tutto). Il piano decide anche `yearShares`, al posto di `ripartizione`.
+  Fatturato per anno senza piano: `ripartizione {'YYYY': %}` sul progetto (3 campi: anno in corso e i due
   successivi; modificando un anno il resto fino a 100 passa al successivo, `rebalanceSplit`).
   Si applica al ponderato delle aperte e al "da spedire" delle confermate (deliberato, o
   offerta, meno ordinato; sezione "Confermate ancora da spedire"). Senza ripartizione: anno di
@@ -328,8 +333,8 @@ Campi principali:
   pulsante "Fattura in <mese corrente>".
   **Provvigioni in arrivo e obiettivo** (2026-10-21, `fattIncoming`, alla quota piena): commesse confermate = ordini
   registrati non consegnati nel mese della consegna prevista (date passate e senza data: mese in corso) + resto da
-  spedire (`toShip`) diviso per anno con `yearShares` e sui mesi che restano; commesse aperte = `forecastWeighted` nel
-  mese di `chiusuraPrevista` (o sui mesi che restano). Nel grafico: in arrivo grigio trasparente (scelta dell'utente:
+  spedire (`toShip`); commesse aperte = `forecastWeighted`. I mesi li decide `monthShares`: piano di fornitura, altrimenti
+  mese di `chiusuraPrevista` (aperte) o mesi che restano dell'anno. Nel grafico: in arrivo grigio trasparente (scelta dell'utente:
   colore neutro), forecast solo contorno tratteggiato, auto e fisso dei mesi futuri attenuati. Riquadro "Obiettivo":
   provvigioni maturate + in arrivo + forecast contro auto e fisso dell'anno ((auto+fisso) x 12), merce che manca
   (/ quota) e al mese fino a dicembre, anno successivo con confermati e forecast.

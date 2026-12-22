@@ -493,6 +493,14 @@ table.calls-table tbody tr[data-call-id]:hover{background:var(--accent-soft);}
 .budget-inv{background:var(--accent);}
 .budget-ship{background:#7aa3c7;}
 .fc-split-cell{grid-column:1/-1;}
+.plan-in{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-end;}
+.plan-in label{margin:0;font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.plan-in select{width:auto;padding:5px 8px;}
+.plan-in .fc-note{flex:1 1 100%;}
+.plan-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,360px);gap:8px 18px;align-items:start;padding:10px 0;border-bottom:1px solid var(--border);}
+.plan-h{margin:14px 0 0;}
+.fc-ship-plan{display:flex;flex-direction:column;gap:6px;max-width:360px;}
+@media (max-width:720px){.plan-row{grid-template-columns:minmax(0,1fr);}}
 .fc-split{display:flex;gap:6px 14px;flex-wrap:wrap;}
 .fc-split-y{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;color:var(--muted);}
 .fc-split-y span{display:flex;align-items:center;gap:3px;color:var(--text);}
@@ -6530,7 +6538,7 @@ function fattView(){
           return `<div class="fatt-order"><span>Ordine${o.numero ? ' n° '+esc(o.numero) : ''} · ${fmtEuro(o.importo)} · ${o.consegnatoIl ? 'consegnato il '+fmtDate(o.consegnatoIl) : 'non ancora consegnato'}${o.meseFattura && o.meseFattura!=='no' ? ' · <strong>spostato a mano</strong>' : ''}</span>
             <label class="fatt-move">Fattura in <select data-fatt-move="${x.pid}|${x.oid}">${[-1, 0, 1].map(n=>{ const m = ymAdd(ym, n); return `<option value="${m}" ${n===0 ? 'selected' : ''}>${monthLabel(m)}</option>`; }).join('')}${o.meseFattura ? '<option value="">mese della consegna</option>' : ''}</select></label></div>`; }).join('')}</div>` : ''}
     </div>`; };
-  return `${fattSummaryHtml()}
+  return `${fattSummaryHtml()}${planCardHtml()}
     <div class="card fatt-head">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
         <select id="fattMese" style="width:auto;" aria-label="Mese">${months.map(m=>{ const d = fatture.get(m) || {}; return `<option value="${m}" ${m===ym ? 'selected' : ''}>${monthLabel(m)} · ${d.stato==='emessa' ? 'emessa' : m===cur ? 'in corso' : 'da emettere'} · ${fmtEuro(fattTotal(m))}</option>`; }).join('')}</select>
@@ -6591,34 +6599,20 @@ function fattAddHtml(ym){
 // Riepilogo del fatturato e forniture mai fatturate (Fatturazione, richiesta dell'utente 2026-10-21).
 // Provvigioni in arrivo (richiesta dell'utente 2026-10-21), per mese, alla quota piena (DB "SI"):
 // - arrivo: commesse confermate. Ordini registrati non ancora consegnati nel mese della consegna prevista
-//   (le date passate nel mese in corso); il resto da spedire (deliberato meno ordinato) diviso per anno con
-//   la ripartizione del Forecast e, dentro l'anno, sui mesi che restano.
-// - fc: commesse aperte, valore ponderato del Forecast nel mese di chiusura prevista (o sui mesi che restano).
+//   (le date passate nel mese in corso); il resto da spedire (deliberato meno ordinato) sui mesi di `monthShares`.
+// - fc: commesse aperte, valore ponderato del Forecast sui mesi di `monthShares` (piano di fornitura, o mese di chiusura).
 function fattIncoming(){
-  const cur = todayISO().slice(0,7), q = fattCfg().quota, map = new Map();
+  const q = fattCfg().quota, map = new Map();
   const add = (m, k, v)=>{ if(!v) return; const e = map.get(m) || { arrivo: 0, fc: 0 }; e[k] += v; map.set(m, e); };
-  const spread = (amount, year, k)=>{
-    const first = year===cur.slice(0,4) ? ymAdd(cur, 1) : year+'-01';
-    if(first.slice(0,4)!==year){ add(cur, k, amount); return; }
-    const months = []; for(let m = first; m.startsWith(year); m = ymAdd(m, 1)) months.push(m);
-    months.forEach(m=>add(m, k, amount / months.length));
-  };
   projects.filter(p=>!isLost(p)).forEach(p=>{
     if(isWon(p)){
       (p.ordini || []).forEach(o=>{
         if(o.consegnatoIl || o.meseFattura) return;
-        const m = o.consegna && o.consegna.slice(0,7) > cur ? o.consegna.slice(0,7) : cur;
-        add(m, 'arrivo', (Number(o.importo) || 0) * q);
-      });
-      const rest = toShip(p);
-      if(rest > 0) Object.entries(yearShares(p)).forEach(([y, sh])=>spread(rest * sh * q, y, 'arrivo'));
-    } else {
-      const w = forecastWeighted(p); if(!w) return;
-      Object.entries(yearShares(p)).forEach(([y, sh])=>{
-        const v = w * sh * q, ym = p.chiusuraPrevista;
-        if(ym && ym.startsWith(y) && ym > cur) add(ym, 'fc', v); else spread(v, y, 'fc');
+        add(orderMonth(o), 'arrivo', (Number(o.importo) || 0) * q);
       });
     }
+    const v = planAmount(p) * q;
+    if(v > 0) monthShares(p).forEach((sh, m)=>add(m, isWon(p) ? 'arrivo' : 'fc', v * sh));
   });
   return map;
 }
@@ -11606,9 +11600,115 @@ function defaultSplit(p){
   return { [c > y0 ? c : y0]: 100 };
 }
 function hasSplit(p){ return !!(p.ripartizione && Object.values(p.ripartizione).some(v=>Number(v)>0)); }
+// --- Piano di fornitura (richiesta dell'utente 2026-12-22): projects.fornitura {dal:'YYYY-MM', mesi:n} = mese della
+// prima fornitura e su quanti mesi si distribuisce la commessa. Vale per il ponderato delle aperte e per il "da spedire"
+// delle confermate, e decide anche la quota per anno (al posto di `ripartizione`, che resta per chi non ha il piano).
+const PLAN_MAX = 36;
+// Porta i mesi allo stesso livello, tenendo conto di quanto c'e' gia' (ordini registrati): chi ha gia' tanto non riceve altro.
+function livella(amount, have){
+  const h = have.slice().sort((a,b)=>a-b);
+  let sum = 0, lev = 0;
+  for(let k = 1; k <= h.length; k++){ sum += h[k-1]; lev = (amount + sum) / k; if(k===h.length || lev <= h[k]) break; }
+  return have.map(v=>Math.max(0, lev - v));
+}
+// Mesi del piano: mai prima della conferma (o della chiusura prevista). Se un'offerta aperta slitta, slitta tutta la
+// fornitura; per una confermata i mesi passati si tolgono e il resto va su quelli che mancano.
+function planMonths(p){
+  const f = p.fornitura; if(!f || !f.dal) return null;
+  const cur = todayISO().slice(0,7), won = isWon(p), n = Math.max(1, Math.min(PLAN_MAX, Number(f.mesi) || 1));
+  const min = won ? (p.fasi.confermaOrdine || '').slice(0,7) : [p.chiusuraPrevista || '', cur].sort().pop();
+  const first = f.dal > min ? f.dal : min, all = [...Array(n)].map((_, i)=>ymAdd(first, i)), left = all.filter(m=>m >= cur);
+  return left.length ? left : [cur];
+}
+// Mese in cui cade un ordine registrato: quello della fattura, o della consegna prevista (date passate: mese in corso).
+function orderMonth(o){
+  const cur = todayISO().slice(0,7);
+  if(o.consegnatoIl || o.meseFattura) return orderBillMonth(o);
+  return o.consegna && o.consegna.slice(0,7) > cur ? o.consegna.slice(0,7) : cur;
+}
+function supplyPlan(p){
+  const months = planMonths(p); if(!months) return null;
+  const rest = isWon(p) ? toShip(p) : 0;
+  if(!(rest > 0)) return new Map(months.map(m=>[m, 1 / months.length]));
+  const have = months.map(m=>(p.ordini || []).reduce((s,o)=>s + (orderMonth(o)===m ? Number(o.importo) || 0 : 0), 0));
+  const add = livella(rest, have);
+  return new Map(months.map((m, i)=>[m, add[i] / rest]).filter(x=>x[1] > 0));
+}
+// Quote (0-1) per mese di cio' che resta da fornire. Senza piano: le aperte nel mese di chiusura prevista, il resto
+// secondo la quota per anno sui mesi che restano di quell'anno.
+function monthShares(p){
+  const plan = supplyPlan(p); if(plan) return plan;
+  const cur = todayISO().slice(0,7), out = new Map(), add = (m, v)=>out.set(m, (out.get(m) || 0) + v);
+  Object.entries(yearShares(p)).forEach(([y, sh])=>{
+    const ym = isWon(p) ? '' : p.chiusuraPrevista;
+    if(ym && ym.startsWith(y) && ym > cur){ add(ym, sh); return; }
+    const first = y===cur.slice(0,4) ? ymAdd(cur, 1) : y+'-01', months = [];
+    for(let m = first; m.startsWith(y); m = ymAdd(m, 1)) months.push(m);
+    if(!months.length) months.push(cur);
+    months.forEach(m=>add(m, sh / months.length));
+  });
+  return out;
+}
+function monthsSpan(list){
+  const l = list.slice().sort(), a = l[0], b = l[l.length-1], sh = m=>MONTHS_SHORT[+m.slice(5,7)-1];
+  return !a ? '' : a===b ? `${sh(a)} ${a.slice(0,4)}` : a.slice(0,4)===b.slice(0,4) ? `${sh(a)}–${sh(b)} ${b.slice(0,4)}` : `${sh(a)} ${a.slice(0,4)} – ${sh(b)} ${b.slice(0,4)}`;
+}
+function planAmount(p){ return isLost(p) ? 0 : isWon(p) ? toShip(p) : forecastWeighted(p); }
+// Frase sotto i campi. q = quota per mostrare le provvigioni (Fatturazione), altrimenti si parla di merce.
+function planText(p, q){
+  const months = planMonths(p);
+  if(!months) return `Senza indicazioni: conta su ${monthsSpan([...monthShares(p).keys()])}`;
+  const ordini = isWon(p) ? (p.ordini || []).reduce((s,o)=>s + (!o.consegnatoIl && !o.meseFattura && months.includes(orderMonth(o)) ? Number(o.importo) || 0 : 0), 0) : 0;
+  return `${monthsSpan(months)} · circa ${fmtEuro((planAmount(p) + ordini) * (q || 1) / months.length)} al mese di ${q ? 'provvigioni' : 'merce'}${ordini ? ', ordini già registrati compresi' : ''}`;
+}
+function planInputsHtml(p, q){
+  const f = p.fornitura || {}, cur = todayISO().slice(0,7), months = [...Array(PLAN_MAX)].map((_, i)=>ymAdd(cur, i));
+  if(f.dal && !months.includes(f.dal)) months.unshift(f.dal);
+  return `<div class="plan-in" data-plan-project="${p.id}">
+    <label>Prima fornitura<select data-plan="dal"><option value="">non indicata</option>${months.map(m=>`<option value="${m}" ${m===f.dal ? 'selected' : ''}>${monthsSpan([m])}</option>`).join('')}</select></label>
+    <label>Durata<select data-plan="mesi">${f.dal ? '' : '<option value="" selected>—</option>'}${[...Array(PLAN_MAX)].map((_, i)=>`<option value="${i+1}" ${f.dal && (Number(f.mesi) || 1)===i+1 ? 'selected' : ''}>${i ? (i+1)+' mesi' : '1 mese'}</option>`).join('')}</select></label>
+    <div class="fc-note" data-plan-text="${q || ''}">${planText(p, q)}</div>
+  </div>`;
+}
+document.addEventListener('change', e=>{
+  const t = e.target.closest && e.target.closest('[data-plan]'); if(!t) return;
+  const box = t.closest('[data-plan-project]'), p = projects.find(x=>x.id===box.dataset.planProject); if(!p) return;
+  const dal = box.querySelector('[data-plan="dal"]').value, mesi = Number(box.querySelector('[data-plan="mesi"]').value) || 0, cur = todayISO().slice(0,7);
+  // scelta solo la durata: si parte dall'avvio del cantiere o dalla chiusura prevista, se ci sono, altrimenti dal mese prossimo
+  const start = dal || (t.dataset.plan==='mesi' && mesi ? [p.avvioCantiere, isWon(p) ? '' : p.chiusuraPrevista, cur].filter(Boolean).sort().pop() : '');
+  p.fornitura = start ? { dal: start===cur && !dal ? ymAdd(cur, 1) : start, mesi: mesi || 1 } : null;
+  db.collection('projects').doc(p.id).update({ fornitura: p.fornitura, updatedAt: Date.now() }).catch(err=>alert('Non salvato: '+(err.message || err.code || '')));
+  // si ridisegna restando nello stesso punto, con il fuoco sul campo appena cambiato
+  const pos = [...document.querySelectorAll('html, body, #main')].map(el=>[el, el.scrollTop]), id = p.id, k = t.dataset.plan;
+  t.blur(); renderMain();
+  pos.forEach(([el, y])=>{ el.scrollTop = y; });
+  document.querySelector(`#main [data-plan-project="${id}"] [data-plan="${k}"]`)?.focus({ preventScroll: true });
+});
+// Fatturazione: le commesse che fanno le provvigioni in arrivo, con prima fornitura e durata modificabili.
+let planAltre = false;
+document.addEventListener('toggle', e=>{ if(e.target.id==='planAltre') planAltre = e.target.open; }, true);
+function planCardHtml(){
+  const q = fattCfg().quota, list = projects.filter(p=>planAmount(p) > 0);
+  const won = list.filter(isWon).sort(byProjectId), open = list.filter(p=>!isWon(p)).sort((a,b)=>forecastProb(b).value - forecastProb(a).value || forecastWeighted(b) - forecastWeighted(a));
+  const alte = open.filter(p=>forecastProb(p).value >= 50), basse = open.filter(p=>forecastProb(p).value < 50);
+  if(!list.length) return '';
+  const row = p=>`<div class="plan-row">
+      <div class="plan-who"><span class="proj-code">${esc(p.codice || '')}</span> <span class="name-link" data-open-project="${p.id}" style="font-weight:600;">${esc(p.nome || 'Progetto senza nome')}</span>
+        <div class="fc-note">${isWon(p) ? `da spedire ${fmtEuro(toShip(p))}` : `${forecastProb(p).value}% di ${fmtEuro(p.importoOfferta)}${p.chiusuraPrevista ? ' · chiusura '+monthLabel(p.chiusuraPrevista) : ' · senza chiusura prevista'}`} · provvigioni <strong>${fmtEuro(planAmount(p) * q)}</strong></div></div>
+      ${planInputsHtml(p, q)}
+    </div>`;
+  const part = (t, l)=>l.length ? `<h4 class="plan-h">${t} <span class="fc-note">(${l.length})</span></h4>${l.map(row).join('')}` : '';
+  return `<div class="card" id="planCard">
+    <h3>Quando arrivano le forniture</h3>
+    <div class="fc-note">Per ogni commessa indica il mese della prima fornitura e su quanti mesi si distribuisce: il grafico qui sopra segue queste scelte.</div>
+    ${part('Ordine confermato', won)}${part('Probabilità dal 50% in su', alte)}
+    ${basse.length ? `<details id="planAltre" ${planAltre ? 'open' : ''}><summary class="fc-note" style="cursor:pointer;margin-top:10px;">Probabilità sotto il 50% (${basse.length})</summary>${basse.map(row).join('')}</details>` : ''}
+  </div>`;
+}
 // Quote (0-1) per anno; quelle di anni gia' passati confluiscono nell'anno in corso.
 function yearShares(p){
-  const y0 = currentYear(), out = {};
+  const y0 = currentYear(), out = {}, plan = supplyPlan(p);
+  if(plan){ plan.forEach((v, m)=>{ const y = m.slice(0,4); out[y] = (out[y] || 0) + v; }); return out; }
   let tot = 0;
   Object.entries(hasSplit(p) ? p.ripartizione : defaultSplit(p)).forEach(([y, v])=>{
     v = Number(v)||0; if(v<=0) return;
@@ -11628,12 +11728,15 @@ function toShipInYear(year){ return shippingProjects().reduce((s,p)=>s+toShip(p)
 function weightedInYear(year){ return openForecastProjects().reduce((s,p)=>s+forecastWeighted(p)*shareIn(p, year), 0); }
 function estimateInYear(year){ return invoicedInYear(year) + toShipInYear(year) + weightedInYear(year); }
 function splitInputsHtml(p){
+  if(p.fornitura && p.fornitura.dal) return `<div class="fc-note" data-plan-years="${p.id}">${splitText(p)}</div>`;   // lo decide il piano di fornitura
   const sh = yearShares(p);
   return `<div class="fc-split" data-split-project="${p.id}">${splitYears().map(y=>`<label class="fc-split-y">${y}
       <span><input type="number" min="0" max="100" step="5" inputmode="numeric" data-split-year="${y}" value="${Math.round((sh[y]||0)*100)}"> %</span></label>`).join('')}</div>`;
 }
 function refreshSplitInputs(p){
   const sh = yearShares(p);
+  document.querySelectorAll(`#main [data-plan-years="${p.id}"]`).forEach(el=>{ el.textContent = splitText(p); });
+  document.querySelectorAll(`#main [data-plan-project="${p.id}"] [data-plan-text]`).forEach(el=>{ el.textContent = planText(p, Number(el.dataset.planText) || 0); });
   document.querySelectorAll(`[data-split-project="${p.id}"] [data-split-year]`).forEach(i=>{ i.value = Math.round((sh[i.dataset.splitYear]||0)*100); });
 }
 // Si modifica un anno: gli anni precedenti restano (se ci stanno), il resto fino a 100
@@ -11758,9 +11861,11 @@ function forecastQuartersHtml(){
   openForecastProjects().forEach(p=>{
     const w = forecastWeighted(p), off = Number(p.importoOfferta)||0;
     const ym = p.chiusuraPrevista||'', cy = ym.slice(0,4);
+    const plan = supplyPlan(p);
     Object.entries(yearShares(p)).forEach(([y, s])=>{
       const g = years.get(y) || { n:0, offerta:0, ponderato:0, subs:new Map() };
       g.n++; g.offerta += off*s; g.ponderato += w*s;
+      if(plan){ plan.forEach((v, m)=>{ if(m.startsWith(y)) g.subs.set(quarterKey(m), (g.subs.get(quarterKey(m))||0) + w*v); }); years.set(y, g); return; }
       const k = !ym ? 'nodate' : y===cy ? quarterKey(ym) : cy < y0 && y===y0 ? 'late' : 'split';
       g.subs.set(k, (g.subs.get(k)||0) + w*s);
       years.set(y, g);
@@ -11801,6 +11906,7 @@ function forecastRowsHtml(){
           <div style="display:flex;align-items:center;gap:4px;"><input type="number" class="fc-prob" min="0" max="100" step="5" inputmode="numeric" value="${pr.value}" style="max-width:84px;"> %</div></div>
         <div class="fc-c-w"><label>Ponderato</label><div class="fc-amount fc-weighted">${p.importoOfferta!=null ? fmtEuro(forecastWeighted(p)) : '—'}</div></div>
         <div class="fc-c-close"><label>Chiusura<span class="fc-long"> prevista</span></label><input type="month" class="fc-close" value="${esc(p.chiusuraPrevista||'')}" style="max-width:170px;"></div>
+        <div class="fc-split-cell">${planInputsHtml(p)}</div>
         <div class="fc-split-cell"><label>Venduto previsto per anno</label>${splitInputsHtml(p)}</div>
       </div>
     </div>`;
@@ -11814,7 +11920,7 @@ function shippingRowsHtml(){
         <span class="name-link" data-open-project="${p.id}" style="font-weight:600;">${esc(p.nome || 'Progetto senza nome')}</span>
         ${projectAddress(p) ? `<span class="fc-addr"> · ${esc(projectAddress(p))}</span>` : ''}
         <div class="fc-note">${s ? `spedito ${s.pct}% di ${fmtEuro(s.base)} · ` : ''}da spedire <strong>${fmtEuro(toShip(p))}</strong></div></div>
-      ${splitInputsHtml(p)}
+      <div class="fc-ship-plan">${planInputsHtml(p)}${splitInputsHtml(p)}</div>
     </div>`; }).join('');
 }
 // --- Report PDF da condividere: parte alta come a video + tabelle dei progetti ---
@@ -11904,7 +12010,7 @@ function forecastView(){
     ${trendCardHtml()}
     <div class="card" style="margin-top:14px;">
       <h3>Forecast ponderato per anno</h3>
-      <div class="fc-note" style="margin-bottom:6px;">Ogni commessa aperta è divisa sugli anni secondo la ripartizione indicata qui sotto; dentro l'anno, per trimestre di chiusura prevista.</div>
+      <div class="fc-note" style="margin-bottom:6px;">Ogni commessa aperta è divisa sugli anni secondo la ripartizione indicata qui sotto; dentro l'anno, per trimestre di fornitura (se l'hai indicata) o di chiusura prevista.</div>
       <div id="fcQuarters">${forecastQuartersHtml()}</div>
     </div>
     <div class="card" style="margin-top:14px;">
@@ -12371,6 +12477,7 @@ function projectDetailView(){
         ${!isLost(p) && !isWon(p) && p.importoOfferta!=null ? `<div><label>Forecast</label><div style="font-size:16px;font-weight:600;">${fmtEuro(forecastWeighted(p))} <span style="font-size:12.5px;color:var(--muted);font-weight:400;">${forecastProb(p).value}%${forecastProb(p).suggested ? ' suggerita' : ''}${p.chiusuraPrevista ? ' · chiusura ' + monthLabel(p.chiusuraPrevista) : ''}</span></div></div>` : ''}
         ${p.offertaUrl ? `<div><label>Offerta</label><div style="font-size:14px;"><a href="${esc(p.offertaUrl)}" target="_blank" rel="noopener" class="addr-link">Apri il PDF dell'offerta</a></div></div>` : ''}
       </div>
+      ${planAmount(p) > 0 ? `<div style="margin-top:12px;">${planInputsHtml(p)}</div>` : ''}
       ${p.note ? `<div style="margin-top:10px;font-size:14px;color:var(--muted);white-space:pre-wrap;">${esc(p.note)}</div>` : ''}
       </div>
       <div class="proj-head-people">

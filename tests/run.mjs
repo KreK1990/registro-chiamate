@@ -357,6 +357,7 @@ await test('conferma d\'ordine da PDF', async () => {
   const det = await page.evaluate(() => document.querySelector('[data-sold-cat="Isokorb XT tipo K"]').innerText);
   expect(/media 115,69 €\/pz/.test(det) && /M1[\s\S]*11 pz[\s\S]*109,19 €\/pz/.test(det) && /M4[\s\S]*5 pz[\s\S]*130,00 €\/pz/.test(det) && /da 109,19 € a 130,00 €/.test(det), 'dettaglio M1/M4 o prezzi medi sbagliati:\n' + det);
   expect(det.indexOf('M1') < det.indexOf('M4'), 'classi non in ordine');
+  await page.waitForFunction(() => soldOpen.has('Isokorb XT tipo K'));   // l'apertura si registra con l'evento toggle, che arriva poco dopo
   await page.evaluate(() => renderMain());
   expect(await page.$('[data-sold-cat="Isokorb XT tipo K"][open]'), 'la categoria aperta si richiude al ridisegno');
   const grp = await page.evaluate(() => document.querySelector('[data-sold-cat="gruppo:Bole"] > summary').innerText);
@@ -589,7 +590,7 @@ await test('sopralluoghi: pianifica dal progetto, agenda, mappa, esito, elimina'
   await show_(page, 'detail', "selectedId='c1'");
   expect(await page.$('#callApptWrap .planner .plan-grid'), 'manca l\'agenda nel modulo dell\'appuntamento');
   // cantiere non presente tra i progetti, oggi piu' tardi
-  await page.evaluate(d => window.__fake.put('sopralluoghi', 'sx', { quando: d + 'T23:30', durata: 60, projectId: '', titolo: 'Cantiere di prova', via: 'Via Milano 3', citta: 'Bra', note: '' }), daysAgo(0));
+  await page.evaluate(d => window.__fake.put('sopralluoghi', 'sx', { quando: d + 'T23:59', durata: 60, projectId: '', titolo: 'Cantiere di prova', via: 'Via Milano 3', citta: 'Bra', note: '' }), daysAgo(0));
   await page.waitForFunction(() => sops.length === 2);
   const agenda = await show_(page, 'agenda');
   expect(agenda.includes('Cantiere di prova'), 'il sopralluogo di oggi non compare in Oggi');
@@ -1357,6 +1358,46 @@ await test('fatturazione provvigioni: compenso, margine, sposta mese, emessa, Ex
     await page.screenshot({ path: path.join(shotsDir, 'fatturazione-riepilogo.png'), fullPage: true });
     await page.evaluate(() => { for (let el = document.getElementById('main'); el; el = el.parentElement) el.removeAttribute('style'); });
   }
+});
+
+await test('piano di fornitura: provvigioni spalmate dal mese della prima fornitura', async () => {
+  const d = daysAgo(3);
+  await page.evaluate(d => { const cur = todayISO().slice(0, 7);
+    window.__fake.put('projects', 'pf1', { codice: '4990011', nome: 'Piano confermato', importoOfferta: 60000, importoDeliberato: 60000, partecipanti: [], fasi: { richiesta: d, confermaOrdine: d }, createdAt: 9, updatedAt: 9,
+      ordini: [{ id: 'opf', data: d, numero: '88', importo: 20000, consegna: ymAdd(cur, 1) + '-13' }] });
+    window.__fake.put('projects', 'pf2', { codice: '4990012', nome: 'Piano offerta', importoOfferta: 100000, probabilita: 80, chiusuraPrevista: ymAdd(cur, 1), partecipanti: [], fasi: { richiesta: d }, createdAt: 9, updatedAt: 9 }); }, d);
+  await page.waitForFunction(() => projects.some(p => p.id === 'pf1') && projects.some(p => p.id === 'pf2'));
+  // quote dei mesi 0..14 da oggi per una commessa, in migliaia di merce (ordini registrati a parte)
+  const quote = id => page.evaluate(id => { const p = projects.find(p => p.id === id), cur = todayISO().slice(0, 7), m = monthShares(p); return [...Array(15)].map((_, i) => Math.round((m.get(ymAdd(cur, i)) || 0) * planAmount(p) / 10) / 100).join(); }, id);
+  const mese = n => page.evaluate(n => ymAdd(todayISO().slice(0, 7), n), n);
+  const tot = () => page.evaluate(() => { let t = 0; fattIncoming().forEach(v => { t += v.arrivo + v.fc; }); return Math.round(t); });
+  const zeri = n => Array(n).fill(0), prima = await tot();
+  expect(await quote('pf2') === [0, 80, ...zeri(13)].join(), 'senza piano: tutto nel mese di chiusura: ' + await quote('pf2'));
+  let txt = await show_(page, 'fatt', "fattYear=null; planAltre=false");
+  expect(/Quando arrivano le forniture[\s\S]*Ordine confermato[\s\S]*Piano confermato[\s\S]*Probabilità dal 50% in su[\s\S]*Piano offerta/.test(txt), 'riquadro delle forniture:\n' + txt.slice(txt.indexOf('Quando arrivano'), txt.indexOf('Quando arrivano') + 900));
+  const sel = (id, k) => `#main [data-plan-project="${id}"] [data-plan="${k}"]`;
+  // confermata: 60.000 su 6 mesi = 10.000 al mese; il primo mese ha gia' 20.000 di ordine, il resto si livella sugli altri cinque
+  await page.selectOption(sel('pf1', 'dal'), await mese(1)); await page.selectOption(sel('pf1', 'mesi'), '6');
+  await page.waitForFunction(() => { const f = window.__fake.docs('projects').find(p => p.id === 'pf1').fornitura; return f && f.mesi === 6 && f.dal === ymAdd(todayISO().slice(0, 7), 1); });
+  expect(await quote('pf1') === [0, 0, 8, 8, 8, 8, 8, ...zeri(8)].join(), 'confermata su 6 mesi: ' + await quote('pf1'));
+  // offerta: scelta solo la durata, si parte dalla chiusura prevista; poi la prima fornitura si sposta avanti
+  await page.selectOption(sel('pf2', 'mesi'), '4');
+  expect(await quote('pf2') === [0, 20, 20, 20, 20, ...zeri(10)].join(), 'offerta su 4 mesi: ' + await quote('pf2'));
+  await page.selectOption(sel('pf2', 'dal'), await mese(5));
+  expect(await quote('pf2') === [...zeri(5), 20, 20, 20, 20, ...zeri(6)].join(), 'offerta dal quinto mese: ' + await quote('pf2'));
+  expect(await page.evaluate(() => { const h = yearShares(projects.find(p => p.id === 'pf2')); return Math.abs(Object.values(h).reduce((a, b) => a + b, 0) - 1) < 1e-9; }), 'le quote per anno non fanno 100%');
+  expect(Math.abs(await tot() - prima) <= 1, 'il totale delle provvigioni in arrivo e\' cambiato');
+  // chiusura spostata oltre la prima fornitura: slitta tutto; piano passato: quel che resta sul mese in corso
+  const con = (id, x) => page.evaluate(([id, x]) => { const cur = todayISO().slice(0, 7), p = { ...projects.find(p => p.id === id) }; if (x.chiude != null) p.chiusuraPrevista = ymAdd(cur, x.chiude); if (x.dal != null) p.fornitura = { dal: ymAdd(cur, x.dal), mesi: x.mesi }; if (x.conf) p.fasi = { ...p.fasi, confermaOrdine: x.conf }; return planMonths(p).map(m => [...Array(40)].findIndex((_, i) => ymAdd(cur, i) === m)).join(); }, [id, x]);
+  expect(await con('pf2', { chiude: 7 }) === '7,8,9,10', 'offerta che slitta: ' + await con('pf2', { chiude: 7 }));
+  expect(await con('pf1', { dal: -3, mesi: 6, conf: '2020-01-10' }) === '0,1,2' && await con('pf1', { dal: -8, mesi: 3, conf: '2020-01-10' }) === '0', 'mesi passati di una confermata');
+  // stessi campi nel Forecast e nella scheda del progetto; tolto il piano si torna a prima
+  await show_(page, 'forecast'); expect(await page.$(sel('pf1', 'dal')) && await page.$(sel('pf2', 'dal')) && await page.$('#main [data-plan-years="pf2"]'), 'campi nel Forecast');
+  await show_(page, 'projectDetail', "selectedProjectId='pf2'"); await page.selectOption(sel('pf2', 'dal'), '');
+  await page.waitForFunction(() => window.__fake.docs('projects').find(p => p.id === 'pf2').fornitura === null);
+  expect(await quote('pf2') === [0, 80, ...zeri(13)].join(), 'piano tolto: ' + await quote('pf2'));
+  await page.evaluate(() => Promise.all(['pf1', 'pf2'].map(id => db.collection('projects').doc(id).delete())));
+  await page.waitForFunction(() => !projects.some(p => /^pf[12]$/.test(p.id)));
 });
 
 await test('revisione del forecast in Oggi: commesse da aggiornare, correzioni, revisione fatta', async () => {
