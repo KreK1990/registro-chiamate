@@ -1501,7 +1501,37 @@ await test('regali di Natale: lista da commesse e incontri, consegnato, nota, to
   await page.evaluate(() => renderMain());
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), page.click('#giftXlsBtn')]);
   expect(dl.suggestedFilename() === `Regali di Natale ${y}.xlsx`, 'file: ' + dl.suggestedFilename());
-  await page.evaluate(y => db.collection('regali').doc(y).delete(), y);
+  await page.evaluate(y => Promise.all([db.collection('regali').doc(y).delete(), db.collection('calls').doc(`regalo_${y}_c3`).delete()]), y);
+});
+
+await test('regali consegnati: incontro effettuato registrato da solo, tolto con la spunta', async () => {
+  const Y = '2097', call = cid => page.evaluate(id => window.__fake.docs('calls').find(k => k.id === id) || null, `regalo_${Y}_${cid}`), ieri = daysAgo(1), oggi = daysAgo(0);
+  await page.evaluate(([Y, ieri]) => { [0, 1, 2, 3].forEach(i => window.__fake.put('contacts', 'gm' + i, { nome: 'Nome' + i, cognome: 'Regalino' + i, azienda: 'Studio gm' + i, citta: 'Alba' }));
+    window.__fake.put('calls', 'gmk', { tipo: 'incontro', contactId: 'gm1', data: ieri, ora: '10:00', note: 'visto in cantiere', progetti: [], createdAt: 1 });
+    window.__fake.put('calls', 'gmt', { contactId: 'gm2', data: ieri, esito: '', note: '', appuntamento: ieri + 'T10:00', createdAt: 1 });
+    // consegne gia' segnate prima: gm0 senza incontri, gm1 con un incontro quel giorno, gm2 con un appuntamento da registrare
+    return db.collection('regali').doc(Y).set({ anno: Y, esclusi: [], aggiunti: ['gm0', 'gm1', 'gm2', 'gm3'], consegnati: { gm0: ieri, gm1: ieri, gm2: ieri }, note: {}, criteri: { acq: false, tratt: false, inc: false } }); }, [Y, ieri]);
+  const incontri = () => page.evaluate(Y => Object.keys((window.__fake.docs('regali').find(d => d.id === Y) || {}).incontri || {}).sort().join(), Y);
+  await page.waitForFunction(Y => ((window.__fake.docs('regali').find(d => d.id === Y) || {}).incontri || {}).gm0, Y);
+  const a = await call('gm0');
+  expect(a && a.tipo === 'incontro' && a.data === ieri && /regalo di Natale 2097/.test(a.note) && await incontri() === 'gm0,gm1', 'incontro della consegna gia\' segnata: ' + JSON.stringify(a) + ' ' + await incontri());
+  expect(!(await call('gm1')) && !(await call('gm2')), 'incontro doppio dove c\'era gia\' un incontro o un appuntamento da registrare');
+  // registrato l'appuntamento, la consegna e' a posto senza un secondo incontro
+  await page.evaluate(ieri => window.__fake.put('calls', 'gmr', { tipo: 'incontro', contactId: 'gm2', data: ieri, ora: '10:00', note: '', daAppuntamento: 'gmt', progetti: [], createdAt: 2 }), ieri);
+  await page.waitForFunction(Y => ((window.__fake.docs('regali').find(d => d.id === Y) || {}).incontri || {}).gm2, Y);
+  expect(!(await call('gm2')), 'secondo incontro dopo la registrazione dell\'appuntamento');
+  // spunta dalla lista: l'incontro compare nella scheda del cliente; tolta la spunta sparisce
+  await show_(page, 'regali', "giftYear='2097'; giftTab='lista'"); await page.check('[data-gift-done="gm3"]');
+  await page.waitForFunction(Y => window.__fake.docs('calls').some(k => k.id === 'regalo_' + Y + '_gm3') && ((window.__fake.docs('regali').find(d => d.id === Y) || {}).incontri || {}).gm3, Y);
+  expect((await call('gm3')).data === oggi, 'data dell\'incontro');
+  expect(/Consegnato il regalo di Natale 2097/.test(await show_(page, 'detail', "selectedId='gm3'")), 'l\'incontro non si vede nella scheda del cliente');
+  expect(!(await page.evaluate(() => { const crit = giftCriteria; giftCriteria = () => ({ inc: true }); const w = giftCandidates(); giftCriteria = crit; return w.has('gm3'); })), 'la consegna propone la persona per il prossimo regalo');
+  await show_(page, 'regali', "giftYear='2097'"); await page.uncheck('[data-gift-done="gm3"]');
+  await page.waitForFunction(Y => !window.__fake.docs('calls').some(k => k.id === 'regalo_' + Y + '_gm3'), Y);
+  // cancellato a mano non torna
+  await page.evaluate(Y => db.collection('calls').doc('regalo_' + Y + '_gm0').delete(), Y); await page.waitForTimeout(700);
+  expect(!(await call('gm0')), 'incontro cancellato a mano ricreato');
+  await page.evaluate(Y => { giftYear = null; hideNotice(); return Promise.all([db.collection('regali').doc(Y).delete(), ...['gmk', 'gmt', 'gmr'].map(id => db.collection('calls').doc(id).delete()), ...[0, 1, 2, 3].map(i => db.collection('contacts').doc('gm' + i).delete())]); }, Y);
 });
 
 await test('rotellina o Ctrl+clic: cliente e progetto in una scheda dentro l\'app', async () => {

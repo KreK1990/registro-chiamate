@@ -436,6 +436,10 @@ Campi principali:
   − / +). Proposta: 1 cesta a chi ha una fornitura (commessa acquisita) o un preventivo aperto (commessa aperta con offerta
   presentata, tipo 'off'), 1 bottiglia a chi ha solo accennato a lavori (trattativa senza offerta, incontri); il vecchio
   `regali.tipo` vale come proposta. Sezioni "Con cesta di alimenti" / "Solo bottiglie", totali da comprare, colonne in Excel.
+  **Consegna = incontro** (2026-12-22, `syncGiftMeets`, `giftDone`): ogni regalo consegnato crea `calls/regalo_<anno>_<contatto>`
+  (tipo incontro, `regalo`: anno, data della consegna), anche per le consegne segnate prima; `regali.incontri` segna quelli gia'
+  fatti (cancellato a mano non torna). Niente doppioni se quel giorno c'e' gia' un incontro; con un appuntamento da registrare si
+  aspetta la registrazione. Tolta la spunta, l'incontro sparisce se non modificato. Non conta per il criterio "incontri recenti".
   **Tabella** (scheda `giftTab` 'tabella', `giftTableView`, 2026-12-09): una riga per persona (tipologia `giroTipo`, motivo, citta', ceste e
   bottiglie con − / + `data-gift-q`, giro, consegnato), totali in fondo; scorte `regali.scorte` {cesta, vino} con "ne restano" o "N in piu'
   di quelle che hai" in rosso; ordinamento `giftTabSort` (tipologia, nome, citta') e filtro `giftTabFilter` (tutti, senza nulla, da consegnare).
