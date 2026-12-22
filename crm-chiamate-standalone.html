@@ -829,6 +829,8 @@ body.foto-open{overflow:hidden;}
 .phase-badge{display:inline-block;padding:3px 9px;border-radius:2px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600;white-space:nowrap;}
 .phase-badge.done,.phase-badge.won{background:var(--accent);color:var(--on-accent);}
 .phase-badge.lost{background:var(--border);color:var(--muted);}
+.proj-part{margin:14px 0 8px;}
+.proj-altri{margin:0 0 10px;}
 .card.proj-won{border-left:4px solid var(--brand-yellow);background:color-mix(in srgb, var(--brand-yellow) 9%, var(--panel));}
 .card.proj-lost{opacity:.55;filter:grayscale(1);}
 .card.proj-lost:hover{opacity:.8;}
@@ -11971,7 +11973,7 @@ function bindForecast(){
 // consegna dell'offerta (calls.consegnaOfferta), che segna la fase offertaPresentata.
 // ---------------------------------------------------------------------------
 // Ordini (consegne) del progetto: ordini [{id, data, numero, importo, consegna, note}].
-let projects = [], selectedProjectId = null, projectsSearch = '', projectsPhaseFilter = 'open', confirmDeleteProjectId = null, loseFormProjectId = null;
+let projects = [], selectedProjectId = null, projectsSearch = '', projectsPhaseFilter = 'open' /* PROJECT_GROUPS */, confirmDeleteProjectId = null, loseFormProjectId = null;
 let orderEdit = null, confirmDeleteOrderId = null;   // orderEdit = { projectId, id: 'new' | id ordine }
 const LOSS_REASONS = ['Prezzo','Scelta di un concorrente','Progetto annullato o sospeso','Soluzione tecnica diversa','Nessuna risposta del cliente','Altro'];
 const PROJECT_PHASES = [
@@ -12042,6 +12044,10 @@ function projectsOfContact(contactId){ return projects.filter(p=>(p.partecipanti
 // Commessa persa (chiusa) / chiusa con ordine confermato / in corso.
 function isLost(p){ return p.esito==='persa'; }
 function isWon(p){ return !isLost(p) && phaseDone(p, 'confermaOrdine'); }
+function isFinished(p){ return !isLost(p) && phaseDone(p, 'cantiereFinito'); }
+// I tre gruppi dell'elenco Progetti (richiesta dell'utente 2026-12-22): le commesse con l'ordine confermato restano "In corso".
+const PROJECT_GROUPS = { open: 'In corso', done: 'Conclusi', lost: 'Persi' };
+function projectGroup(p){ return isLost(p) ? 'lost' : isFinished(p) ? 'done' : 'open'; }
 function projectStateClass(p){ return isLost(p) ? 'proj-lost' : isWon(p) ? 'proj-won' : ''; }
 function phaseBadge(p){
   if(isLost(p)) return '<span class="phase-badge lost">Persa</span>';
@@ -12059,19 +12065,24 @@ function projectsListHtml(){
   const q = normName(projectsSearch);
   const byId = Object.fromEntries(contacts.map(c=>[c.id,c]));
   const f = projectsPhaseFilter;
-  const list = projects.filter(p=>{
-    if(f==='open' && (isLost(p) || isWon(p))) return false;
-    if(f==='won' && !isWon(p)) return false;
-    if(f==='lost' && !isLost(p)) return false;
-    if(f && !['open','won','lost'].includes(f)){
-      if(isLost(p)) return false;                       // le fasi riguardano le commesse non perse
-      const ph = projectPhase(p); if((ph ? ph.key : 'none')!==f) return false;
-    }
+  const found = projects.filter(p=>{
     if(!q) return true;
     const people = (p.partecipanti||[]).map(x=>{ const c = byId[x.contactId]; return c ? fullName(c)+' '+(c.azienda||'') : ''; });
     return normName([p.codice, p.nome, p.via, p.citta, ...people].join(' ')).includes(q);
-  }).sort(byProjectId);
-  if(!list.length) return `<div class="empty">${projects.length ? 'Nessun progetto corrisponde alla ricerca.' : 'Nessun progetto: crea il primo con "+ Nuovo progetto".'}</div>`;
+  });
+  const list = found.filter(p=>projectGroup(p)===f).sort(byProjectId);
+  // cercando, si dice se ci sono risultati anche negli altri gruppi
+  const altri = q ? Object.keys(PROJECT_GROUPS).filter(k=>k!==f).map(k=>[k, found.filter(p=>projectGroup(p)===k).length]).filter(x=>x[1]) : [];
+  const altriHtml = altri.length ? `<div class="fc-note proj-altri">Trovati anche: ${altri.map(([k, n])=>`<button type="button" class="net-focus-btn" data-proj-group="${k}">${n} in ${PROJECT_GROUPS[k]}</button>`).join(' · ')}</div>` : '';
+  if(!list.length) return altriHtml + `<div class="empty">${!projects.length ? 'Nessun progetto: crea il primo con "+ Nuovo progetto".' : q ? `Nessun progetto in "${PROJECT_GROUPS[f]}" corrisponde alla ricerca.` : f==='done' ? 'Nessun progetto concluso: un progetto passa qui quando nella sua timeline segni la data di "Cantiere finito".' : f==='lost' ? 'Nessun progetto perso.' : 'Nessun progetto in corso.'}</div>`;
+  const cards = l=>projectCardsHtml(l, byId);
+  if(f!=='open') return altriHtml + cards(list);
+  // in corso: prima chi ha l'ordine confermato, poi gli altri; dentro ogni parte per numero di commessa
+  const won = list.filter(isWon), rest = list.filter(p=>!isWon(p));
+  const part = (t, l)=>l.length ? `<h3 class="proj-part">${t} <span class="fc-note">(${l.length})</span></h3>${cards(l)}` : '';
+  return altriHtml + part('Con ordine confermato', won) + part('Senza conferma d\'ordine', rest);
+}
+function projectCardsHtml(list, byId){
   return list.map(p=>{
     const people = (p.partecipanti||[]).map(x=>byId[x.contactId]).filter(Boolean).map(fullName);
     return `<div class="card ${projectStateClass(p)}" data-project-id="${p.id}" style="cursor:pointer;">
@@ -12151,20 +12162,10 @@ function projectsListView(){
       · Ordini confermati: <strong style="color:var(--text);">${nWon}</strong> per <strong style="color:var(--text);">${fmtEuro(confermati)}</strong>
       · Perse: <strong style="color:var(--text);">${nLost}</strong> per ${fmtEuro(sum(isLost))}</div>
     <div class="card" style="padding:14px 16px;">
-      <div class="field-row" style="grid-template-columns:2fr 1fr;">
-        <div><label>Cerca</label><input id="projSearch" value="${esc(projectsSearch)}" placeholder="ID, nome, città, cliente..."></div>
-        <div><label>Mostra</label><select id="projPhaseFilter">
-          <option value="">Tutte</option>
-          <option value="open" ${projectsPhaseFilter==='open'?'selected':''}>In corso</option>
-          <option value="won" ${projectsPhaseFilter==='won'?'selected':''}>Ordini confermati</option>
-          <option value="lost" ${projectsPhaseFilter==='lost'?'selected':''}>Commesse perse</option>
-          <optgroup label="Fase (commesse non perse)">
-            <option value="none" ${projectsPhaseFilter==='none'?'selected':''}>Da avviare</option>
-            ${PROJECT_PHASES.map(ph=>`<option value="${ph.key}" ${projectsPhaseFilter===ph.key?'selected':''}>${esc(ph.label)}</option>`).join('')}
-          </optgroup>
-        </select></div>
+      <div>
+        <div><label for="projSearch">Cerca</label><input id="projSearch" value="${esc(projectsSearch)}" placeholder="ID, nome, città, cliente..."></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
         <button class="btn" id="newProjectBtn">+ Nuovo progetto</button>
         <button class="btn secondary" id="orderPdfBtn" title="Legge la conferma d'ordine e apre il progetto con l'ordine già compilato">Ordine da PDF</button>
       </div>
@@ -12174,17 +12175,18 @@ function projectsListView(){
         <button class="link-btn" id="avzBtn" title="Commesse aperte con le note su a che punto siamo">Avanzamento progetti</button>
       </div>
     </div>
+    <div class="subnav" role="group" aria-label="Quali progetti">${Object.entries(PROJECT_GROUPS).map(([k, t])=>`<button data-proj-group="${k}" class="${projectsPhaseFilter===k ? 'active' : ''}" aria-pressed="${projectsPhaseFilter===k}">${t} (${projects.filter(p=>projectGroup(p)===k).length})</button>`).join('')}</div>
     <div id="projList">${projectsListHtml()}</div>`;
 }
 function bindProjectsList(){
-  const bindCards = ()=>document.querySelectorAll('#projList [data-project-id]').forEach(el=>el.addEventListener('click', ()=>openProject(el.dataset.projectId)));
-  bindCards();
+  const bindGroups = sel=>document.querySelectorAll(sel).forEach(b=>b.addEventListener('click', ()=>{ projectsPhaseFilter = b.dataset.projGroup; renderMain(); }));
+  const bindCards = ()=>{ document.querySelectorAll('#projList [data-project-id]').forEach(el=>el.addEventListener('click', ()=>openProject(el.dataset.projectId))); bindGroups('#projList [data-proj-group]'); };
+  bindCards(); bindGroups('#main .subnav [data-proj-group]');
   document.getElementById('projSearch').addEventListener('input', e=>{
     projectsSearch = e.target.value;
     document.getElementById('projList').innerHTML = projectsListHtml();
     bindCards();
   });
-  document.getElementById('projPhaseFilter').addEventListener('change', e=>{ projectsPhaseFilter = e.target.value; renderMain(); });
   document.getElementById('newProjectBtn').addEventListener('click', ()=>{ window.__editingProject = { partecipanti:[] }; view = 'projectForm'; renderMain(); });
   document.getElementById('orderPdfBtn').addEventListener('click', ()=>pickOrderPdf(null));
   document.getElementById('portalBtn').addEventListener('click', ()=>{ view='portal'; renderMain(); });

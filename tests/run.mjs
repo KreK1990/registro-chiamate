@@ -708,6 +708,22 @@ await test('fasi: PDF della conferma d\'ordine sulla timeline, data dell\'ordine
   await page.waitForFunction(() => !projects.some(p => p.id === 'pco'));
 });
 
+await test('progetti: in corso (prima i confermati), conclusi, persi; la ricerca segnala gli altri gruppi', async () => {
+  const d = daysAgo(30), P = { zz5: ['4990005', {}], zz4: ['4990004', { confermaOrdine: d }], zz3: ['4990003', {}], zz2: ['4990002', { confermaOrdine: d, cantiereFinito: d }], zz1: ['4990001', {}, 'persa'], zz6: ['4990006', { confermaOrdine: d }] };
+  await page.evaluate(([P, d]) => Object.entries(P).forEach(([id, [codice, f, esito]]) => window.__fake.put('projects', id, { codice, nome: 'Gruppo ' + id, partecipanti: [], fasi: { richiesta: d, ...f }, ...(esito ? { esito } : {}), createdAt: 9, updatedAt: 9 })), [P, d]);
+  await page.waitForFunction(() => projects.filter(p => p.id.startsWith('zz')).length === 6);
+  await show_(page, 'projects', "projectsSearch='gruppo zz'; projectsPhaseFilter='open'");
+  const ids = () => page.evaluate(() => [...document.querySelectorAll('#projList [data-project-id]')].map(x => x.dataset.projectId).join());
+  expect(await ids() === 'zz4,zz6,zz3,zz5', 'in corso: prima i confermati, poi per numero: ' + await ids());
+  const txt = await page.innerText('#projList');
+  expect(/1 in Conclusi · 1 in Persi[\s\S]*Con ordine confermato \(2\)[\s\S]*Senza conferma d'ordine \(2\)/.test(txt), 'titoli o risultati negli altri gruppi:\n' + txt);
+  expect(await page.evaluate(() => document.querySelectorAll('.subnav [data-proj-group]').length) === 3 && !(await page.$('#projPhaseFilter')), 'i gruppi devono essere tre');
+  await page.click('.subnav [data-proj-group="done"]'); expect(await ids() === 'zz2', 'conclusi: ' + await ids());
+  await page.click('#projList [data-proj-group="lost"]'); expect(await ids() === 'zz1', 'persi, dal risultato della ricerca: ' + await ids());
+  await page.evaluate(() => { projectsSearch = ''; projectsPhaseFilter = 'open'; renderMain(); return Promise.all(projects.filter(p => p.id.startsWith('zz')).map(p => db.collection('projects').doc(p.id).delete())); });
+  await page.waitForFunction(() => !projects.some(p => p.id.startsWith('zz')));
+});
+
 await test('verifica della merce: ordine firmato e conferma a confronto, merce rimasta fino al viaggio che la porta', async () => {
   // offerta firmata "ristampata": caratteri sostituiti, la P sparita, il 7 che nel pie' di pagina non c'e'
   const dec = await page.evaluate(() => {
