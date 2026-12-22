@@ -708,6 +708,17 @@ await test('fasi: PDF della conferma d\'ordine sulla timeline, data dell\'ordine
   await page.waitForFunction(() => !projects.some(p => p.id === 'pco'));
 });
 
+await test('ordini gia\' salvati con il simbolo del marchio letto male: si vede ®', async () => {
+  await page.evaluate(d => window.__fake.put('projects', 'pae', { codice: '4990009', nome: 'Torre Marchio', partecipanti: [], fasi: { richiesta: d, confermaOrdine: d }, createdAt: 9, updatedAt: 9,
+    ordini: [{ id: 'oae', data: d, numero: '77', importo: 100, righe: [{ codice: '1211119', descrizione: 'IsokorbÆ T K-M7-V1-H220', qta: 5, um: 'PZ', prezzo: 10, totale: 50 }], verifica: { righe: [{ codice: '1211119', descrizione: '', qta: 9, um: 'PZ', prezzo: 10 }], file: 'x.pdf', il: d, recuperi: [] } }] }), daysAgo(5));
+  await page.waitForFunction(() => projects.some(p => p.id === 'pae'));
+  const txt = await show_(page, 'deliveries');
+  expect(/4 pz Isokorb® T K-M7-V1-H220/.test(txt) && !txt.includes('Æ'), 'marchio in Consegne:\n' + txt.slice(0, 600));
+  expect(await page.evaluate(() => articleCategory(projects.find(p => p.id === 'pae').ordini[0].righe[0]).label) === 'Isokorb T tipo K', 'categoria dell\'articolo');
+  await page.evaluate(() => db.collection('projects').doc('pae').delete());
+  await page.waitForFunction(() => !projects.some(p => p.id === 'pae'));
+});
+
 await test('progetti: in corso (prima i confermati), conclusi, persi; la ricerca segnala gli altri gruppi', async () => {
   const d = daysAgo(30), P = { zz5: ['4990005', {}], zz4: ['4990004', { confermaOrdine: d }], zz3: ['4990003', {}], zz2: ['4990002', { confermaOrdine: d, cantiereFinito: d }], zz1: ['4990001', {}, 'persa'], zz6: ['4990006', { confermaOrdine: d }] };
   await page.evaluate(([P, d]) => Object.entries(P).forEach(([id, [codice, f, esito]]) => window.__fake.put('projects', id, { codice, nome: 'Gruppo ' + id, partecipanti: [], fasi: { richiesta: d, ...f }, ...(esito ? { esito } : {}), createdAt: 9, updatedAt: 9 })), [P, d]);

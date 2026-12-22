@@ -2763,7 +2763,14 @@ async function readOrderPdf(file){
   for(let i=1; i<=doc.numPages; i++){ const pg = await doc.getPage(i);     const items = (await pg.getTextContent()).items, l = pdfItemsToLines(items);
     lines = lines.concat(/schoeck|schöck|isokorb/i.test(l.join(' ')) ? l : pdfDecifra(items) || l); }
   if(!lines.length) throw new Error('il PDF non contiene testo (forse è una scansione): inserisci l\'ordine a mano');
-  return parseOrderConfirmation(lines.map(l=>l.replace(/(Isokorb|Tronsole|Incoterms)Æ/g, '$1®')));   // ® scritto con un'altra codifica in certi PDF
+  return parseOrderConfirmation(lines.map(marchio));
+}
+// In certi PDF il simbolo ® e' scritto con un'altra codifica e si legge "Æ".
+function marchio(t){ return String(t || '').replace(/(Isokorb|Tronsole|Incoterms)\s?Æ/g, '$1®'); }
+// Ordini letti prima della correzione (2026-12-22): si aggiustano all'arrivo dei dati; al primo salvataggio restano giusti.
+function ordiniMarchio(ordini){
+  const fix = l=>l.map(r=>/Æ/.test(r.descrizione || '') ? { ...r, descrizione: marchio(r.descrizione) } : r);
+  return ordini.map(o=>{ const n = { ...o }; if(o.righe) n.righe = fix(o.righe); if(o.verifica && o.verifica.righe) n.verifica = { ...o.verifica, righe: fix(o.verifica.righe) }; return n; });
 }
 // Scheda del progetto con il modulo dell'ordine compilato dal PDF letto (`r`). `file` = PDF da allegare al salvataggio,
 // null se e' gia' stato allegato (fase "Conferma d'ordine").
@@ -12007,7 +12014,7 @@ function canAutoRender(){
     && !document.querySelector('#actFormCard[data-toccato]');
 }
 function onProjectsSnapshot(snap){
-  projects = snap.docs.map(d=>({ id:d.id, ...d.data() }));
+  projects = snap.docs.map(d=>{ const p = { id:d.id, ...d.data() }; if(p.ordini) p.ordini = ordiniMarchio(p.ordini); return p; });
   projectsSeen = true; scheduleForecastSnapshot(); if(fatture.size) scheduleFattReconcile();
   setTimeout(purgeTrash, 5000);
   if(canAutoRender()) renderMain();
